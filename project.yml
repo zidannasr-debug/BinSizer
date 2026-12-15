@@ -20,7 +20,7 @@ targets:
     info:
       path: BinSizer/Info.plist
       properties:
-        CFBundleDisplayName: "مقياس الصندوق"
+        CFBundleDisplayName: "G-sort"
         CFBundleDevelopmentRegion: ar
         UILaunchScreen: {}
         NSCameraUsageDescription: "التطبيق بيستخدم الكاميرا والـ LiDAR علشان يصوّر الصندوق ويقيس الحبات."
@@ -37,4 +37,5 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.gelila.binsizer
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1"
