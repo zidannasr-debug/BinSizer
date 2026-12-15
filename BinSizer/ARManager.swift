@@ -20,9 +20,12 @@ final class ARManager: NSObject, ObservableObject {
 
     private let ciContext = CIContext()
     private var timer: Timer?
+    /// called for every camera frame (used by Live Check)
+    var onFrame: ((ARFrame) -> Void)?
 
     func start() {
         guard supported else { return }
+        session.delegate = self
         let config = ARWorldTrackingConfiguration()
         config.frameSemantics = [.sceneDepth]
         session.run(config)
@@ -135,4 +138,10 @@ struct ARViewContainer: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: ARSCNView, context: Context) {}
+}
+
+extension ARManager: ARSessionDelegate {
+    func session(_ session: ARSession, didUpdate frame: ARFrame) {
+        onFrame?(frame)
+    }
 }

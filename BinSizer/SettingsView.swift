@@ -59,16 +59,12 @@ struct SettingsView: View {
                 } header: {
                     Text("الكمبيوتر")
                 } footer: {
-                    Text("العنوان بيظهر في شاشة run.bat على الكمبيوتر. لازم الموبايل والكمبيوتر يكونوا على نفس شبكة الـ Wi-Fi.")
+                    Text("العنوان بيظهر في الصفحة الرئيسية في برنامج G-sort على الكمبيوتر. لازم الموبايل والكمبيوتر يكونوا على نفس الشبكة.")
                 }
 
                 Section {
-                    HStack {
-                        Text("المحصول")
-                        Spacer(minLength: 16)
-                        TextField("برتقال", text: $crop)
-                            .multilineTextAlignment(.trailing)
-                            .foregroundStyle(.secondary)
+                    Picker("الصنف", selection: $crop) {
+                        ForEach(Crops.all, id: \.name) { c in Text(c.name).tag(c.name) }
                     }
                 } header: {
                     Text("التصوير")

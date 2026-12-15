@@ -60,8 +60,12 @@ struct CornerBrackets: Shape {
     }
 }
 
+enum AppMode: String { case bin, live }
+
 struct ContentView: View {
     @StateObject private var ar = ARManager()
+    @StateObject private var live = LiveDetector()
+    @State private var mode: AppMode = .bin
     @AppStorage("host") private var host: String = ""
     @AppStorage("crop") private var crop: String = "برتقال"
     @State private var binName: String = ""
@@ -88,26 +92,42 @@ struct ContentView: View {
                 }
             }
 
-            CornerBrackets(length: 34)
-                .stroke(range.color, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
-                .padding(.horizontal, 28)
-                .padding(.top, 130)
-                .padding(.bottom, 230)
-                .animation(.easeInOut(duration: 0.25), value: range.color)
-                .allowsHitTesting(false)
+            if mode == .bin {
+                CornerBrackets(length: 34)
+                    .stroke(range.color, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+                    .padding(.horizontal, 28)
+                    .padding(.top, 130)
+                    .padding(.bottom, 230)
+                    .animation(.easeInOut(duration: 0.25), value: range.color)
+                    .allowsHitTesting(false)
+            } else {
+                LiveOverlay(fruits: live.fruits, crop: Crops.named(crop))
+                    .ignoresSafeArea()
+            }
 
             VStack(spacing: 0) {
                 topBar
                 Spacer()
-                bottomBar
+                if mode == .bin { bottomBar } else { liveBar }
             }
 
             if busy { busyOverlay }
         }
         .onAppear {
             ar.start()
+            live.crop = Crops.named(crop)
             if host.isEmpty { showSettings = true }
         }
+        .onChange(of: mode) { _, m in
+            if m == .live {
+                let det = live
+                ar.onFrame = { frame in det.process(frame) }
+            } else {
+                ar.onFrame = nil
+                live.frozen = false
+            }
+        }
+        .onChange(of: crop) { _, c in live.crop = Crops.named(c) }
         .onDisappear { ar.pause() }
         .sheet(isPresented: $showSettings) {
             SettingsView(host: $host, crop: $crop)
@@ -126,6 +146,15 @@ struct ContentView: View {
 
     private var topBar: some View {
         VStack(spacing: 10) {
+            Picker("", selection: $mode) {
+                Text("فحص صندوق").tag(AppMode.bin)
+                Text("Live Check").tag(AppMode.live)
+            }
+            .pickerStyle(.segmented)
+            .padding(3)
+            .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .colorScheme(.dark)
+
             HStack {
                 HStack(spacing: 8) {
                     Circle().fill(range.color).frame(width: 8, height: 8)
@@ -174,18 +203,7 @@ struct ContentView: View {
                 .frame(height: 42)
                 .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-                Button { showSettings = true } label: {
-                    HStack(spacing: 6) {
-                        Text(crop.isEmpty ? "المحصول" : crop)
-                            .font(.subheadline.weight(.semibold))
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 10, weight: .bold))
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
-                    .frame(height: 42)
-                    .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
+                cropMenu
             }
 
             Button(action: shoot) {
@@ -204,6 +222,55 @@ struct ContentView: View {
         .padding(.bottom, 10)
         .frame(maxWidth: .infinity)
         .background(Color.black.opacity(0.55).ignoresSafeArea(edges: .bottom))
+    }
+
+    private var cropMenu: some View {
+        Menu {
+            ForEach(Crops.all, id: \.name) { c in
+                Button { crop = c.name } label: {
+                    if c.name == crop { Label(c.name, systemImage: "checkmark") } else { Text(c.name) }
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(Crops.named(crop).name)
+                    .font(.subheadline.weight(.semibold))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .bold))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .frame(height: 42)
+            .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+    }
+
+    private var liveBar: some View {
+        VStack(spacing: 14) {
+            HStack {
+                Text("Live Check")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                Spacer()
+                cropMenu
+            }
+            if let err = live.modelError {
+                Text(err)
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.8))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                LiveStatsPanel(fruits: live.fruits, crop: Crops.named(crop), frozen: live.frozen, fps: live.fps) {
+                    live.frozen.toggle()
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 10)
+        .frame(maxWidth: .infinity)
+        .background(Color.black.opacity(0.6).ignoresSafeArea(edges: .bottom))
     }
 
     private var busyOverlay: some View {
