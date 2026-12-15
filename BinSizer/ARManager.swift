@@ -1,0 +1,135 @@
+import ARKit
+import CoreImage
+import ImageIO
+import UIKit
+
+struct CapturePacket {
+    let jpeg: Data
+    let depth: Data?
+    let confidence: Data?
+    let meta: [String: Any]
+}
+
+/// Runs the camera + LiDAR session and grabs a frame when you press the button.
+final class ARManager: NSObject, ObservableObject {
+    let session = ARSession()
+    @Published var distanceText: String = "—"
+    @Published var supported: Bool = ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth)
+
+    private let ciContext = CIContext()
+    private var timer: Timer?
+
+    func start() {
+        guard supported else { return }
+        let config = ARWorldTrackingConfiguration()
+        config.frameSemantics = [.sceneDepth]
+        session.run(config)
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
+            self?.updateDistance()
+        }
+    }
+
+    func pause() {
+        timer?.invalidate()
+        timer = nil
+        session.pause()
+    }
+
+    private func updateDistance() {
+        guard let depthMap = session.currentFrame?.sceneDepth?.depthMap else { return }
+        let z = ARManager.centerDepth(depthMap)
+        distanceText = z > 0 ? String(format: "%.0f سم", Double(z) * 100.0) : "—"
+    }
+
+    static func centerDepth(_ buf: CVPixelBuffer) -> Float {
+        CVPixelBufferLockBaseAddress(buf, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buf, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buf) else { return 0 }
+        let w = CVPixelBufferGetWidth(buf)
+        let h = CVPixelBufferGetHeight(buf)
+        let bpr = CVPixelBufferGetBytesPerRow(buf)
+        var sum: Float = 0
+        var n: Float = 0
+        for y in (h / 2 - 3)...(h / 2 + 3) {
+            let row = base.advanced(by: y * bpr).assumingMemoryBound(to: Float32.self)
+            for x in (w / 2 - 3)...(w / 2 + 3) {
+                let v = row[x]
+                if v.isFinite && v > 0.05 {
+                    sum += v
+                    n += 1
+                }
+            }
+        }
+        return n > 0 ? sum / n : 0
+    }
+
+    static func copyBuffer(_ buf: CVPixelBuffer, bytesPerPixel: Int) -> (Data, Int, Int) {
+        CVPixelBufferLockBaseAddress(buf, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buf, .readOnly) }
+        let w = CVPixelBufferGetWidth(buf)
+        let h = CVPixelBufferGetHeight(buf)
+        let bpr = CVPixelBufferGetBytesPerRow(buf)
+        var data = Data(capacity: w * h * bytesPerPixel)
+        if let base = CVPixelBufferGetBaseAddress(buf) {
+            for y in 0..<h {
+                let row = base.advanced(by: y * bpr).assumingMemoryBound(to: UInt8.self)
+                data.append(row, count: w * bytesPerPixel)
+            }
+        }
+        return (data, w, h)
+    }
+
+    /// Take the current frame: full camera picture + LiDAR depth + lens data.
+    func capture(bin: String, crop: String) -> CapturePacket? {
+        guard let frame = session.currentFrame else { return nil }
+        let ci = CIImage(cvPixelBuffer: frame.capturedImage)
+        let quality = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
+        guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
+              let jpeg = ciContext.jpegRepresentation(of: ci, colorSpace: cs, options: [quality: 0.92]) else {
+            return nil
+        }
+        var depthData: Data? = nil
+        var confData: Data? = nil
+        var dw = 0
+        var dh = 0
+        if let sd = frame.sceneDepth {
+            let d = ARManager.copyBuffer(sd.depthMap, bytesPerPixel: 4)
+            depthData = d.0
+            dw = d.1
+            dh = d.2
+            if let cm = sd.confidenceMap {
+                confData = ARManager.copyBuffer(cm, bytesPerPixel: 1).0
+            }
+        }
+        let k = frame.camera.intrinsics
+        let res = frame.camera.imageResolution
+        let meta: [String: Any] = [
+            "fx": Double(k.columns.0.x),
+            "fy": Double(k.columns.1.y),
+            "cx": Double(k.columns.2.x),
+            "cy": Double(k.columns.2.y),
+            "iw": Int(res.width),
+            "ih": Int(res.height),
+            "dw": dw,
+            "dh": dh,
+            "landscape": true,
+            "bin": bin,
+            "crop": crop
+        ]
+        return CapturePacket(jpeg: jpeg, depth: depthData, confidence: confData, meta: meta)
+    }
+}
+
+struct ARViewContainer: UIViewRepresentable {
+    let session: ARSession
+
+    func makeUIView(context: Context) -> ARSCNView {
+        let v = ARSCNView(frame: .zero)
+        v.session = session
+        v.automaticallyUpdatesLighting = false
+        return v
+    }
+
+    func updateUIView(_ uiView: ARSCNView, context: Context) {}
+}
