@@ -10,7 +10,34 @@ struct NamedPct: Codable, Identifiable, Hashable {
     var id: String { name }
 }
 
+struct PackSize: Codable, Hashable {
+    let name: String
+    let pct: Double
+    let kg: Int
+    let cartons: Int
+}
+
+struct Packout: Codable, Hashable {
+    let fruit_g: Int
+    let fruits_per_bin: Int
+    let bin_kg: Double
+    let carton_kg: Double
+    let bins: Int
+    let total_kg: Int
+    let waste_pct: Double
+    let good_kg: Int
+    let cartons: Int
+    let sizes: [PackSize]
+}
+
+struct QualityClass: Codable, Hashable, Identifiable {
+    let key: String
+    let name: String
+    var id: String { key }
+}
+
 struct LotStats: Codable {
+    let packout: Packout?
     let bins: Int
     let count: Int
     let measured: Int
@@ -52,6 +79,7 @@ struct FruitRow: Codable, Identifiable, Hashable {
     let color: String
     let blemish: Double
     let defects: [String]
+    let checked: Bool?
     var id: Int { n }
 }
 
@@ -164,6 +192,7 @@ struct LotSummaryContent: View {
             Card(title: tr("نسب العيوب", "Defects"), trailing: tr("من الحبات المقاسة", "of measured fruits")) {
                 if s.measured == 0 { emptyLine } else { HBarChart(items: s.defects, tint: defectRed) }
             }
+            if let p = s.packout { PackoutCard(p: p) }
             if !s.colors.isEmpty {
                 Card(title: tr("الألوان", "Colour")) {
                     HBarChart(items: s.colors, tint: brandOrange)
@@ -197,6 +226,10 @@ struct StatsView: View {
     @State private var stats: LotStats? = nil
     @State private var loading = false
     @State private var failed = false
+    @State private var choosing = false
+    @State private var pdf: PDFFile? = nil
+
+    private var selectedTitle: String { selected.isEmpty ? tr("كل اللوتات", "All lots") : tr("لوت", "Lot") + " " + selected }
 
     var body: some View {
         NavigationStack {
@@ -205,7 +238,7 @@ struct StatsView: View {
                     if host.isEmpty {
                         connectCard
                     } else {
-                        lotPicker
+                        LotField(title: selectedTitle, subtitle: farmOf(selected)) { choosing = true }
                         if queue.pending > 0 || (stats?.pending ?? 0) > 0 { pendingLine }
                         if let s = stats {
                             LotSummaryContent(s: s)
@@ -236,6 +269,21 @@ struct StatsView: View {
             .background(Color(.systemGroupedBackground))
             .navigationTitle(tr("الإحصائيات", "Statistics"))
             .navigationDestination(for: String.self) { lot in LotBinsView(lot: lot) }
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    if let s = stats, s.bins > 0 {
+                        Button { pdf = ReportPDF.make(s, title: selectedTitle, farm: farmOf(selected)) } label: {
+                            Image(systemName: "doc.richtext")
+                        }
+                        .accessibilityLabel(tr("تقرير PDF", "PDF report"))
+                    }
+                }
+            }
+            .sheet(isPresented: $choosing) {
+                LotChooser(codes: lotCodes, reports: reports, lots: lots, selected: $selected)
+                    .environment(\.layoutDirection, AppPrefs.isArabic ? .rightToLeft : .leftToRight)
+            }
+            .sheet(item: $pdf) { f in ActivityView(items: [f.url]) }
             .refreshable { await load() }
             .task(id: selected + host) { await load() }
             .onChange(of: queue.pending) { _, _ in Task { await load() } }
@@ -472,6 +520,7 @@ struct SizeStrip: View {
 
 struct ReportDetailView: View {
     let r: LotStats
+    @State private var pdf: PDFFile? = nil
 
     var body: some View {
         ScrollView {
@@ -508,9 +557,15 @@ struct ReportDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                ShareLink(item: r.shareText) { Image(systemName: "square.and.arrow.up") }
+                Menu {
+                    Button { pdf = ReportPDF.make(r, title: r.title, farm: r.farm ?? "") } label: {
+                        Label(tr("تقرير PDF", "PDF report"), systemImage: "doc.richtext")
+                    }
+                    ShareLink(item: r.shareText) { Label(tr("نص التقرير", "Report as text"), systemImage: "text.alignleft") }
+                } label: { Image(systemName: "square.and.arrow.up") }
             }
         }
+        .sheet(item: $pdf) { f in ActivityView(items: [f.url]) }
     }
 }
 
@@ -604,6 +659,9 @@ struct BinDetailView: View {
     @State private var stats: LotStats? = nil
     @State private var failed = false
     @State private var zoom = false
+    @State private var fixing: FruitRow? = nil
+    @State private var classes: [QualityClass] = []
+    @State private var saving = false
 
     var body: some View {
         ScrollView {
@@ -641,9 +699,12 @@ struct BinDetailView: View {
                     Card(title: tr("الحبات", "Fruits"), trailing: tr("الرقم زي اللي على الصورة", "Numbers match the photo")) {
                         VStack(spacing: 0) {
                             ForEach(m.fruits) { f in
-                                FruitLine(f: f)
+                                Button { fixing = f } label: { FruitLine(f: f) }
+                                    .buttonStyle(.plain)
                                 if f.n != m.fruits.last?.n { Divider() }
                             }
+                            Text(tr("لو حباية متقيّمة غلط، دوس عليها وصحّحها. التصحيح بيتحفظ ويدخل في تدريب الموديل.", "If a fruit is judged wrong, tap it to fix it. Fixes are saved and used to train the model."))
+                                .font(.caption2).foregroundStyle(.secondary).padding(.top, 6)
                         }
                     }
                 } else if failed {
@@ -658,12 +719,38 @@ struct BinDetailView: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
+        .confirmationDialog(fixing.map { tr("الحباية رقم \($0.n) هي:", "Fruit #\($0.n) is:") } ?? "",
+                            isPresented: Binding(get: { fixing != nil }, set: { if !$0 { fixing = nil } }),
+                            titleVisibility: .visible) {
+            ForEach(classes) { c in
+                Button(c.name, role: c.key == "not_fruit" ? .destructive : nil) {
+                    if let f = fixing { Task { await correct(f.n, c.key) } }
+                }
+            }
+            Button(tr("إلغاء", "Cancel"), role: .cancel) {}
+        }
+        .overlay { if saving { ProgressView().padding(20).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) } }
         .fullScreenCover(isPresented: $zoom) {
             ZoomImageView(url: StatsAPI.binImage(id, thumb: false)) { zoom = false }
         }
     }
 
+    private func correct(_ n: Int, _ label: String) async {
+        guard let u = StatsAPI.url("/api/correct/" + id) else { return }
+        await MainActor.run { saving = true }
+        var req = URLRequest(url: u)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["n": n, "label": label])
+        _ = try? await URLSession.shared.data(for: req)
+        await load()
+        await MainActor.run { saving = false; fixing = nil }
+    }
+
     private func load() async {
+        if classes.isEmpty, let c = try? await StatsAPI.get([QualityClass].self, "/api/quality_classes") {
+            await MainActor.run { classes = c }
+        }
         guard let u = StatsAPI.url("/api/bin/" + id) else { return }
         do {
             var req = URLRequest(url: u)
@@ -694,6 +781,10 @@ struct FruitLine: View {
                     + Text(" " + tr("مم", "mm")).font(.caption).foregroundColor(.secondary)
                     Text(f.color).font(.caption).foregroundStyle(.secondary)
                 }
+                if f.checked == true {
+                    Label(tr("متصحّحة", "Corrected"), systemImage: "checkmark.seal.fill")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
                 if f.defects.isEmpty {
                     Text(tr("سليمة", "Clean")).font(.caption).foregroundStyle(goodGreen)
                 } else {
@@ -701,8 +792,10 @@ struct FruitLine: View {
                 }
             }
             Spacer()
+            Image(systemName: "pencil").font(.caption).foregroundStyle(.tertiary)
         }
         .padding(.vertical, 8)
+        .contentShape(Rectangle())
     }
 }
 
