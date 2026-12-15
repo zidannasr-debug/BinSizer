@@ -39,7 +39,7 @@ struct RootView: View {
 
     var body: some View {
         ZStack {
-            ContentView()
+            MainTabs()
                 .id(lang)   // rebuild every screen when the language changes
             if showSplash {
                 SplashView()
@@ -92,5 +92,44 @@ struct SplashView: View {
             withAnimation(.easeOut(duration: 1.2).delay(0.25)) { ring = true }
             withAnimation(.easeOut(duration: 0.5).delay(0.45)) { title = true }
         }
+    }
+}
+
+
+enum AppTab: Hashable { case stats, scan, reports, settings }
+
+/// The app opens on Statistics; the camera only runs on the Scan tab.
+struct MainTabs: View {
+    @StateObject private var lots = LotStore()
+    @ObservedObject private var queue = UploadQueue.shared
+    @AppStorage("host") private var host: String = ""
+    @AppStorage("crop") private var crop: String = "برتقال"
+    @State private var tab: AppTab = .stats
+    @Environment(\.scenePhase) private var phase
+
+    var body: some View {
+        TabView(selection: $tab) {
+            StatsView(lots: lots) { tab = .settings }
+                .tabItem { Label(tr("الإحصائيات", "Statistics"), systemImage: "chart.bar.xaxis") }
+                .tag(AppTab.stats)
+            ContentView(lots: lots)
+                .tabItem { Label(tr("التصوير", "Scan"), systemImage: "camera.viewfinder") }
+                .tag(AppTab.scan)
+                .toolbarBackground(.visible, for: .tabBar)
+                .toolbarBackground(Color.black, for: .tabBar)
+                .toolbarColorScheme(.dark, for: .tabBar)
+            ReportsView()
+                .tabItem { Label(tr("التقارير", "Reports"), systemImage: "doc.text.magnifyingglass") }
+                .tag(AppTab.reports)
+            SettingsView(host: $host, crop: $crop, inTab: true)
+                .tabItem { Label(tr("الإعدادات", "Settings"), systemImage: "gearshape") }
+                .tag(AppTab.settings)
+        }
+        .tint(brandGreen)
+        .task(id: host) {
+            await lots.sync(host: host)
+            queue.kick()
+        }
+        .onChange(of: phase) { _, p in if p == .active { queue.kick() } }
     }
 }

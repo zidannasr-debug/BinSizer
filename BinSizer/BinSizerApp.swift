@@ -64,13 +64,16 @@ enum AppMode: String { case bin, live }
 struct ContentView: View {
     @StateObject private var ar = ARManager()
     @StateObject private var live = LiveDetector()
-    @StateObject private var lots = LotStore()
+    @ObservedObject var lots: LotStore
+    @ObservedObject private var queue = UploadQueue.shared
+    @State private var sentFlash = false
     @State private var showLots = false
     @State private var mode: AppMode = .bin
     @AppStorage("host") private var host: String = ""
     @AppStorage("crop") private var crop: String = "برتقال"
     @State private var binName: String = ""
     @State private var busy = false
+    @State private var visible = false
     @State private var resultBox: ResultBox? = nil
     @State private var errorText: String? = nil
     @State private var showSettings = false
@@ -113,13 +116,14 @@ struct ContentView: View {
             }
 
             if busy { busyOverlay }
+            if sentFlash {
+                Color.white.opacity(0.35).ignoresSafeArea().allowsHitTesting(false).transition(.opacity)
+            }
         }
         .onAppear {
+            visible = true
             ar.start()
             live.crop = Crops.named(crop)
-            let h = host
-            let st = lots
-            Task { await st.sync(host: h) }
             if host.isEmpty { showSettings = true }
         }
         .onChange(of: mode) { _, m in
@@ -132,7 +136,7 @@ struct ContentView: View {
             }
         }
         .onChange(of: crop) { _, c in live.crop = Crops.named(c) }
-        .onDisappear { ar.pause() }
+        .onDisappear { visible = false; ar.pause() }
         .sheet(isPresented: $showSettings) {
             SettingsView(host: $host, crop: $crop)
                 .environment(\.layoutDirection, AppPrefs.isArabic ? .rightToLeft : .leftToRight)
@@ -173,6 +177,8 @@ struct ContentView: View {
                 }
                 .padding(.horizontal, 12).padding(.vertical, 7)
                 .background(Color.black.opacity(0.45), in: Capsule())
+
+                uploadPill
 
                 Spacer()
 
@@ -251,7 +257,7 @@ struct ContentView: View {
                 }
             }
             .buttonStyle(ShutterStyle())
-            .disabled(busy || !ar.supported)
+            .disabled(!ar.supported)
             .opacity(ar.supported ? 1 : 0.4)
             .accessibilityLabel(tr("تصوير", "Capture"))
         }
@@ -327,8 +333,23 @@ struct ContentView: View {
         .transition(.opacity)
     }
 
+    @ViewBuilder private var uploadPill: some View {
+        if queue.pending > 0 || queue.lastError != nil {
+            HStack(spacing: 6) {
+                Image(systemName: queue.lastError != nil && !queue.sending ? "icloud.slash" : "arrow.up.circle")
+                    .font(.system(size: 13, weight: .semibold))
+                Text(queue.pending > 0 ? tr("\(queue.pending) بيترفعوا", "\(queue.pending) uploading") : tr("مستني الكمبيوتر", "Waiting for PC"))
+                    .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                    .monospacedDigit()
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12).padding(.vertical, 7)
+            .background(Color.black.opacity(0.45), in: Capsule())
+            .onTapGesture { queue.kick() }
+        }
+    }
+
     private func shoot() {
-        if busy { return }
         if host.isEmpty { showSettings = true; return }
         guard let lot = lots.current else { showLots = true; return }
         binFocused = false
@@ -338,27 +359,12 @@ struct ContentView: View {
             return
         }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        busy = true
-        let h = host
-        Task {
-            do {
-                let r = try await API.analyze(host: h, packet: packet)
-                await MainActor.run {
-                    busy = false
-                    if r.ok {
-                        resultBox = ResultBox(result: r)
-                        binName = ContentView.nextName(binName)
-                    } else {
-                        errorText = r.message ?? tr("الكمبيوتر رجّع خطأ أثناء التحليل.", "The PC returned an error while analyzing.")
-                    }
-                }
-            } catch {
-                await MainActor.run {
-                    busy = false
-                    errorText = tr("مش قادر يوصل للكمبيوتر. اتأكد إن G-sort شغال على الكمبيوتر وإن الموبايل والكمبيوتر على نفس الشبكة.", "Can't reach the PC. Make sure G-sort is running on the PC and the phone is on the same network.")
-                }
-            }
+        withAnimation(.easeOut(duration: 0.08)) { sentFlash = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            withAnimation(.easeIn(duration: 0.2)) { sentFlash = false }
         }
+        queue.add(packet)   // saved on the phone and sent in the background; scanning goes on
+        binName = ContentView.nextName(binName)
     }
 
     /// "صندوق 12" -> "صندوق 13"

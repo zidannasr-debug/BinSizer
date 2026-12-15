@@ -1,0 +1,750 @@
+import SwiftUI
+import UIKit
+
+// MARK: - Data from the PC
+
+struct NamedPct: Codable, Identifiable, Hashable {
+    let name: String
+    let n: Int
+    let pct: Double
+    var id: String { name }
+}
+
+struct LotStats: Codable {
+    let bins: Int
+    let count: Int
+    let measured: Int
+    let mean: Double
+    let std: Double
+    let min: Double
+    let max: Double
+    let sizes: [NamedPct]
+    let colors: [NamedPct]
+    let defects: [NamedPct]
+    let clean_pct: Double
+    let crop: String
+    let first: String
+    let last: String
+    let lot: String?
+    let farm: String?
+    let pending: Int?
+}
+
+struct BinRow: Codable, Identifiable, Hashable {
+    let id: String
+    let time: String
+    let bin: String
+    let crop: String
+    let count: Int
+    let measured: Int
+    let mean: Double
+    let defective: Int
+}
+
+struct LotBins: Codable {
+    let bins: [BinRow]
+    let pending: Int
+}
+
+struct FruitRow: Codable, Identifiable, Hashable {
+    let n: Int
+    let d: Double
+    let color: String
+    let blemish: Double
+    let defects: [String]
+    var id: Int { n }
+}
+
+struct BinMeta: Codable {
+    let id: String
+    let time: String
+    let bin: String
+    let lot: String
+    let farm: String
+    let fruits: [FruitRow]
+    let partial: Int
+}
+
+enum StatsAPI {
+    static var host: String { UserDefaults.standard.string(forKey: "host") ?? "" }
+
+    static func url(_ path: String, _ query: [String: String] = [:]) -> URL? {
+        guard let base = API.url(host, "/"), var c = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
+        c.path = path
+        var q = query
+        q["lang"] = AppPrefs.lang
+        c.queryItems = q.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+        return c.url
+    }
+
+    static func get<T: Decodable>(_ type: T.Type, _ path: String, _ query: [String: String] = [:]) async throws -> T {
+        guard let u = url(path, query) else { throw URLError(.badURL) }
+        var req = URLRequest(url: u)
+        req.timeoutInterval = 10
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        let (data, _) = try await URLSession.shared.data(for: req)
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    static func binImage(_ id: String, thumb: Bool) -> URL? {
+        url("/api/bin_image/" + id, thumb ? ["thumb": "1"] : [:])
+    }
+}
+
+let defectRed = Color(red: 0.80, green: 0.30, blue: 0.20)
+let goodGreen = Color(red: 0.24, green: 0.60, blue: 0.38)
+let sizeTones: [Color] = [
+    Color(red: 0.62, green: 0.75, blue: 0.55), Color(red: 0.36, green: 0.62, blue: 0.42),
+    Color(red: 0.13, green: 0.46, blue: 0.33), Color(red: 0.93, green: 0.60, blue: 0.20),
+    Color(red: 0.85, green: 0.42, blue: 0.15), Color(red: 0.60, green: 0.30, blue: 0.15)
+]
+
+// MARK: - Horizontal bar chart
+
+struct HBarChart: View {
+    let items: [NamedPct]
+    var tones: [Color]? = nil
+    var tint: Color = brandGreen
+    var labelWidth: CGFloat = 92
+
+    var body: some View {
+        let top = Swift.max(1.0, items.map { $0.pct }.max() ?? 1)
+        VStack(spacing: 10) {
+            ForEach(Array(items.enumerated()), id: \.offset) { pair in
+                let it = pair.element
+                let col = tones.map { $0[pair.offset % $0.count] } ?? tint
+                HStack(spacing: 10) {
+                    Text(it.name)
+                        .font(.footnote)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.8)
+                        .frame(width: labelWidth, alignment: .leading)
+                    GeometryReader { g in
+                        ZStack(alignment: .leading) {
+                            RoundedRectangle(cornerRadius: 4).fill(Color(.tertiarySystemFill))
+                            RoundedRectangle(cornerRadius: 4).fill(col)
+                                .frame(width: it.pct <= 0 ? 0 : Swift.max(4, g.size.width * it.pct / top))
+                        }
+                    }
+                    .frame(height: 16)
+                    Text(String(format: "%.0f%%", it.pct))
+                        .font(.footnote.weight(.semibold))
+                        .monospacedDigit()
+                        .frame(width: 42, alignment: .trailing)
+                }
+            }
+        }
+        .animation(.easeOut(duration: 0.35), value: items)
+    }
+}
+
+// MARK: - One lot's summary (used by Statistics and Reports)
+
+struct LotSummaryContent: View {
+    let s: LotStats
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Card(title: tr("ملخص", "Summary"), trailing: dateRange) {
+                HStack {
+                    BigStat(value: "\(s.measured)", unit: "", label: tr("حباية اتقاست", "fruits measured"))
+                    BigStat(value: String(format: "%.1f", s.mean), unit: tr("مم", "mm"), label: tr("متوسط القطر", "average diameter"))
+                }
+                Divider()
+                HStack {
+                    SmallStat(label: tr("صناديق", "Bins"), value: "\(s.bins)")
+                    SmallStat(label: tr("كل الحبات", "All fruits"), value: "\(s.count)")
+                    SmallStat(label: tr("أصغر / أكبر", "Min / max"), value: String(format: "%.0f / %.0f", s.min, s.max))
+                    SmallStat(label: tr("سليمة", "Clean"), value: String(format: "%.0f%%", s.clean_pct))
+                }
+            }
+            Card(title: tr("نسب الأحجام", "Size distribution"), trailing: tr("مم", "mm")) {
+                if s.measured == 0 { emptyLine } else { HBarChart(items: s.sizes, tones: sizeTones) }
+            }
+            Card(title: tr("نسب العيوب", "Defects"), trailing: tr("من الحبات المقاسة", "of measured fruits")) {
+                if s.measured == 0 { emptyLine } else { HBarChart(items: s.defects, tint: defectRed) }
+            }
+            if !s.colors.isEmpty {
+                Card(title: tr("الألوان", "Colour")) {
+                    HBarChart(items: s.colors, tint: brandOrange)
+                }
+            }
+        }
+    }
+
+    private var dateRange: String? {
+        if s.first.isEmpty { return nil }
+        let a = String(s.first.prefix(10)), b = String(s.last.prefix(10))
+        return a == b ? a : a + " → " + b
+    }
+
+    private var emptyLine: some View {
+        Text(tr("لسه مفيش حبات اتقاست في اللوت ده", "No fruits measured in this lot yet"))
+            .font(.footnote).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// MARK: - Statistics (home tab)
+
+struct StatsView: View {
+    @ObservedObject var lots: LotStore
+    @ObservedObject var queue = UploadQueue.shared
+    var openSettings: () -> Void
+    @AppStorage("host") private var host: String = ""
+    @AppStorage("statsLot") private var selected: String = ""
+    @State private var reports: [LotStats] = []
+    @State private var stats: LotStats? = nil
+    @State private var loading = false
+    @State private var failed = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 14) {
+                    if host.isEmpty {
+                        connectCard
+                    } else {
+                        lotPicker
+                        if queue.pending > 0 || (stats?.pending ?? 0) > 0 { pendingLine }
+                        if let s = stats {
+                            LotSummaryContent(s: s)
+                            if !selected.isEmpty {
+                                NavigationLink(value: selected) {
+                                    HStack {
+                                        Image(systemName: "photo.on.rectangle.angled")
+                                        Text(tr("صور اللوت وتحليل كل صورة", "Lot photos and per-photo analysis"))
+                                            .font(.subheadline.weight(.semibold))
+                                        Spacer()
+                                        Image(systemName: AppPrefs.isArabic ? "chevron.left" : "chevron.right")
+                                            .font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                                    }
+                                    .padding(14)
+                                    .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        } else if failed {
+                            offlineCard
+                        } else {
+                            ProgressView().padding(.top, 40)
+                        }
+                    }
+                }
+                .padding(16)
+            }
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle(tr("الإحصائيات", "Statistics"))
+            .navigationDestination(for: String.self) { lot in LotBinsView(lot: lot) }
+            .refreshable { await load() }
+            .task(id: selected + host) { await load() }
+            .onChange(of: queue.pending) { _, _ in Task { await load() } }
+        }
+    }
+
+    private var lotPicker: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                chip(code: "", title: tr("كل اللوتات", "All lots"), farm: "")
+                ForEach(lotCodes, id: \.self) { c in
+                    chip(code: c, title: c, farm: farmOf(c))
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    private var lotCodes: [String] {
+        var out: [String] = []
+        for r in reports { if let l = r.lot, !l.isEmpty, !out.contains(l) { out.append(l) } }
+        for l in lots.lots where !out.contains(l.code) { out.append(l.code) }
+        return out
+    }
+
+    private func farmOf(_ code: String) -> String {
+        reports.first { $0.lot == code }?.farm ?? lots.lots.first { $0.code == code }?.farm ?? ""
+    }
+
+    private func chip(code: String, title: String, farm: String) -> some View {
+        let on = selected == code
+        return Button {
+            selected = code
+        } label: {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                if !farm.isEmpty { Text(farm).font(.caption2).lineLimit(1).opacity(0.75) }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .foregroundStyle(on ? Color.white : Color.primary)
+            .background(on ? brandGreen : Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var pendingLine: some View {
+        let n = Swift.max(queue.pending, 0) + (stats?.pending ?? 0)
+        return HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text(tr("\(n) صورة لسه بتترفع أو بتتحلل", "\(n) photos still uploading or being analyzed"))
+                .font(.footnote)
+            Spacer()
+        }
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 4)
+    }
+
+    private var connectCard: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "desktopcomputer").font(.system(size: 34)).foregroundStyle(.secondary)
+            Text(tr("اكتب عنوان الكمبيوتر الأول", "Enter the PC address first")).font(.headline)
+            Button(tr("فتح الإعدادات", "Open Settings"), action: openSettings)
+                .buttonStyle(.borderedProminent).tint(brandGreen)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 60)
+    }
+
+    private var offlineCard: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "wifi.exclamationmark").font(.system(size: 32)).foregroundStyle(.secondary)
+            Text(tr("مش قادر يوصل للكمبيوتر", "Can't reach the PC")).font(.headline)
+            Text(tr("اتأكد إن G-sort شغال على الكمبيوتر، واسحب لتحت علشان تحاول تاني.", "Make sure G-sort is running on the PC, then pull down to retry."))
+                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 50)
+    }
+
+    private func load() async {
+        guard !host.isEmpty else { return }
+        loading = true
+        async let r = try? StatsAPI.get([LotStats].self, "/api/reports")
+        async let s = try? StatsAPI.get(LotStats.self, "/api/stats", ["lot": selected])
+        let (rr, ss) = await (r, s)
+        await MainActor.run {
+            if let rr { reports = rr }
+            if let ss { stats = ss; failed = false } else if stats == nil { failed = true }
+            loading = false
+        }
+    }
+}
+
+// MARK: - Reports tab
+
+struct ReportsView: View {
+    @AppStorage("host") private var host: String = ""
+    @State private var reports: [LotStats] = []
+    @State private var failed = false
+    @State private var loaded = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVStack(spacing: 12) {
+                    if !loaded && !failed {
+                        ProgressView().padding(.top, 40)
+                    } else if failed && reports.isEmpty {
+                        Text(tr("مش قادر يوصل للكمبيوتر", "Can't reach the PC"))
+                            .foregroundStyle(.secondary).padding(.top, 50)
+                    } else if reports.isEmpty {
+                        Text(tr("لسه مفيش تقارير", "No reports yet")).foregroundStyle(.secondary).padding(.top, 50)
+                    }
+                    ForEach(reports, id: \.reportKey) { r in
+                        NavigationLink(value: r.reportKey) { ReportCard(r: r) }
+                            .buttonStyle(.plain)
+                    }
+                }
+                .padding(16)
+            }
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle(tr("التقارير", "Reports"))
+            .navigationDestination(for: String.self) { key in
+                if let r = reports.first(where: { $0.reportKey == key }) { ReportDetailView(r: r) }
+            }
+            .refreshable { await load() }
+            .task(id: host) { await load() }
+        }
+    }
+
+    private func load() async {
+        let r = try? await StatsAPI.get([LotStats].self, "/api/reports")
+        await MainActor.run {
+            if let r { reports = r.filter { $0.bins > 0 || !($0.lot ?? "").isEmpty }; failed = false } else { failed = true }
+            loaded = true
+        }
+    }
+}
+
+extension LotStats {
+    var reportKey: String { "lot:" + (lot ?? "") }
+    var title: String {
+        let l = lot ?? ""
+        return l.isEmpty ? tr("بدون لوت", "No lot") : tr("لوت", "Lot") + " " + l
+    }
+    var topDefect: NamedPct? { defects.filter { $0.n > 0 }.max { $0.pct < $1.pct } }
+
+    /// Plain-text report for sharing (WhatsApp, mail...).
+    var shareText: String {
+        var t = "G-sort — " + title
+        if let f = farm, !f.isEmpty { t += " — " + f }
+        t += "\n"
+        if !first.isEmpty { t += tr("التاريخ: ", "Date: ") + String(first.prefix(10)) + (first.prefix(10) == last.prefix(10) ? "" : " → " + String(last.prefix(10))) + "\n" }
+        if !crop.isEmpty { t += tr("الصنف: ", "Crop: ") + crop + "\n" }
+        t += tr("الصناديق: ", "Bins: ") + "\(bins)" + "\n"
+        t += tr("الحبات المقاسة: ", "Fruits measured: ") + "\(measured)" + tr(" من ", " of ") + "\(count)" + "\n"
+        t += tr("متوسط القطر: ", "Average diameter: ") + String(format: "%.1f ± %.1f", mean, std) + tr(" مم", " mm")
+        t += " (" + String(format: "%.0f–%.0f", min, max) + ")\n"
+        t += tr("سليمة: ", "Clean: ") + String(format: "%.0f%%", clean_pct) + "\n\n"
+        t += tr("الأحجام:", "Sizes:") + "\n"
+        for s in sizes { t += "  " + s.name + ": " + String(format: "%.0f%%", s.pct) + " (\(s.n))\n" }
+        t += "\n" + tr("العيوب:", "Defects:") + "\n"
+        for d in defects where d.n > 0 { t += "  " + d.name + ": " + String(format: "%.1f%%", d.pct) + " (\(d.n))\n" }
+        if defects.allSatisfy({ $0.n == 0 }) { t += "  " + tr("مفيش", "None") + "\n" }
+        return t
+    }
+}
+
+struct ReportCard: View {
+    let r: LotStats
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(r.title).font(.headline)
+                    Text([r.farm ?? "", r.crop].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text(String(r.last.prefix(10))).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            }
+            HStack {
+                SmallStat(label: tr("صناديق", "Bins"), value: "\(r.bins)")
+                SmallStat(label: tr("اتقاست", "Measured"), value: "\(r.measured)")
+                SmallStat(label: tr("متوسط", "Average"), value: String(format: "%.1f", r.mean))
+                SmallStat(label: tr("سليمة", "Clean"), value: String(format: "%.0f%%", r.clean_pct), highlight: r.measured > 0 && r.clean_pct < 80)
+            }
+            if r.measured > 0 {
+                SizeStrip(items: r.sizes)
+                if let d = r.topDefect {
+                    Text(tr("أكتر عيب: ", "Top defect: ") + d.name + String(format: " %.1f%%", d.pct))
+                        .font(.caption).foregroundStyle(defectRed)
+                }
+            }
+        }
+        .padding(14)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
+/// One thin bar split by size class.
+struct SizeStrip: View {
+    let items: [NamedPct]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            GeometryReader { g in
+                HStack(spacing: 1.5) {
+                    ForEach(Array(items.enumerated()), id: \.offset) { p in
+                        if p.element.pct > 0 {
+                            Rectangle().fill(sizeTones[p.offset % sizeTones.count])
+                                .frame(width: Swift.max(2, (g.size.width - 12) * p.element.pct / 100))
+                        }
+                    }
+                }
+            }
+            .frame(height: 10)
+            .clipShape(RoundedRectangle(cornerRadius: 3))
+            HStack(spacing: 10) {
+                ForEach(Array(items.enumerated()), id: \.offset) { p in
+                    if p.element.pct > 0 {
+                        HStack(spacing: 3) {
+                            Circle().fill(sizeTones[p.offset % sizeTones.count]).frame(width: 6, height: 6)
+                            Text(p.element.name).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct ReportDetailView: View {
+    let r: LotStats
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 14) {
+                if let f = r.farm, !f.isEmpty {
+                    HStack {
+                        Label(f, systemImage: "leaf").font(.subheadline)
+                        Spacer()
+                        if !r.crop.isEmpty { Text(r.crop).font(.subheadline).foregroundStyle(.secondary) }
+                    }
+                    .padding(.horizontal, 4)
+                }
+                LotSummaryContent(s: r)
+                if let lot = r.lot {
+                    NavigationLink {
+                        LotBinsView(lot: lot)
+                    } label: {
+                        HStack {
+                            Image(systemName: "photo.on.rectangle.angled")
+                            Text(tr("صور اللوت", "Lot photos")).font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Text("\(r.bins)").foregroundStyle(.secondary)
+                        }
+                        .padding(14)
+                        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(16)
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle(r.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                ShareLink(item: r.shareText) { Image(systemName: "square.and.arrow.up") }
+            }
+        }
+    }
+}
+
+// MARK: - Photos of a lot
+
+struct LotBinsView: View {
+    let lot: String
+    @State private var data: LotBins? = nil
+    @State private var failed = false
+
+    var body: some View {
+        List {
+            if let p = data?.pending, p > 0 {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(tr("\(p) صورة بتتحلل دلوقتي", "\(p) photos being analyzed")).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            if let bins = data?.bins {
+                if bins.isEmpty {
+                    Text(tr("لسه مفيش صور في اللوت ده", "No photos in this lot yet")).foregroundStyle(.secondary)
+                }
+                ForEach(bins) { b in
+                    NavigationLink {
+                        BinDetailView(id: b.id, title: b.bin)
+                    } label: {
+                        BinRowView(b: b)
+                    }
+                }
+            } else if failed {
+                Text(tr("مش قادر يوصل للكمبيوتر", "Can't reach the PC")).foregroundStyle(.secondary)
+            } else {
+                ProgressView()
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle(tr("صور لوت", "Lot") + " " + lot)
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await load() }
+        .task { await load() }
+    }
+
+    private func load() async {
+        let r = try? await StatsAPI.get(LotBins.self, "/api/lot_bins", ["lot": lot])
+        await MainActor.run {
+            if let r { data = r; failed = false } else { failed = true }
+        }
+    }
+}
+
+struct BinRowView: View {
+    let b: BinRow
+
+    var body: some View {
+        HStack(spacing: 12) {
+            AsyncImage(url: StatsAPI.binImage(b.id, thumb: true)) { img in
+                img.resizable().scaledToFill()
+            } placeholder: {
+                Color(.tertiarySystemFill)
+            }
+            .frame(width: 58, height: 76)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(b.bin).font(.subheadline.weight(.semibold))
+                Text(b.time).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                HStack(spacing: 10) {
+                    Text(tr("\(b.measured) اتقاست", "\(b.measured) measured")).font(.caption)
+                    Text(String(format: tr("متوسط %.1f مم", "avg %.1f mm"), b.mean)).font(.caption)
+                }
+                .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if b.defective > 0 {
+                Text(tr("\(b.defective) معيوبة", "\(b.defective) defective"))
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(defectRed)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(defectRed.opacity(0.12), in: Capsule())
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+// MARK: - One photo
+
+struct BinDetailView: View {
+    let id: String
+    let title: String
+    @State private var meta: BinMeta? = nil
+    @State private var stats: LotStats? = nil
+    @State private var failed = false
+    @State private var zoom = false
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 14) {
+                AsyncImage(url: StatsAPI.binImage(id, thumb: false)) { img in
+                    img.resizable().scaledToFit()
+                } placeholder: {
+                    Color(.tertiarySystemFill).aspectRatio(0.75, contentMode: .fit).overlay(ProgressView())
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .onTapGesture { zoom = true }
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.footnote.weight(.semibold)).foregroundStyle(.white)
+                        .padding(8).background(.black.opacity(0.45), in: Circle()).padding(10)
+                        .allowsHitTesting(false)
+                }
+
+                if let s = stats, let m = meta {
+                    Card(title: tr("الصورة دي", "This photo"), trailing: m.time) {
+                        HStack {
+                            SmallStat(label: tr("اتقاست", "Measured"), value: "\(s.measured)")
+                            SmallStat(label: tr("مش كاملة", "Partial"), value: "\(m.partial)")
+                            SmallStat(label: tr("متوسط", "Average"), value: String(format: "%.1f", s.mean))
+                            SmallStat(label: tr("أصغر / أكبر", "Min / max"), value: String(format: "%.0f / %.0f", s.min, s.max))
+                        }
+                        Text(tr("الحبات اللي حدودها مش كاملة بتتعد بس مش بتدخل في الحسابات.", "Fruits with an incomplete outline are counted but left out of the figures."))
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
+                    if s.measured > 0 {
+                        Card(title: tr("نسب الأحجام", "Size distribution"), trailing: tr("مم", "mm")) {
+                            HBarChart(items: s.sizes, tones: sizeTones)
+                        }
+                    }
+                    Card(title: tr("الحبات", "Fruits"), trailing: tr("الرقم زي اللي على الصورة", "Numbers match the photo")) {
+                        VStack(spacing: 0) {
+                            ForEach(m.fruits) { f in
+                                FruitLine(f: f)
+                                if f.n != m.fruits.last?.n { Divider() }
+                            }
+                        }
+                    }
+                } else if failed {
+                    Text(tr("مش قادر يوصل للكمبيوتر", "Can't reach the PC")).foregroundStyle(.secondary)
+                } else {
+                    ProgressView()
+                }
+            }
+            .padding(16)
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await load() }
+        .fullScreenCover(isPresented: $zoom) {
+            ZoomImageView(url: StatsAPI.binImage(id, thumb: false)) { zoom = false }
+        }
+    }
+
+    private func load() async {
+        guard let u = StatsAPI.url("/api/bin/" + id) else { return }
+        do {
+            var req = URLRequest(url: u)
+            req.timeoutInterval = 10
+            let (data, _) = try await URLSession.shared.data(for: req)
+            let m = try JSONDecoder().decode(BinMeta.self, from: data)
+            let s = try JSONDecoder().decode(LotStats.self, from: data)
+            await MainActor.run { meta = m; stats = s }
+        } catch {
+            await MainActor.run { failed = true }
+        }
+    }
+}
+
+struct FruitLine: View {
+    let f: FruitRow
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text("\(f.n)")
+                .font(.caption.weight(.bold))
+                .monospacedDigit()
+                .frame(width: 26, height: 26)
+                .background(Color(.tertiarySystemFill), in: Circle())
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(String(format: "%.1f", f.d)).font(.subheadline.weight(.semibold)).monospacedDigit()
+                    + Text(" " + tr("مم", "mm")).font(.caption).foregroundColor(.secondary)
+                    Text(f.color).font(.caption).foregroundStyle(.secondary)
+                }
+                if f.defects.isEmpty {
+                    Text(tr("سليمة", "Clean")).font(.caption).foregroundStyle(goodGreen)
+                } else {
+                    Text(f.defects.joined(separator: " · ")).font(.caption.weight(.medium)).foregroundStyle(defectRed)
+                }
+            }
+            Spacer()
+        }
+        .padding(.vertical, 8)
+    }
+}
+
+/// Full-screen photo with pinch to zoom.
+struct ZoomImageView: View {
+    let url: URL?
+    var close: () -> Void
+    @State private var scale: CGFloat = 1
+    @State private var last: CGFloat = 1
+    @State private var offset: CGSize = .zero
+    @State private var lastOffset: CGSize = .zero
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black.ignoresSafeArea()
+            AsyncImage(url: url) { img in
+                img.resizable().scaledToFit()
+                    .scaleEffect(scale)
+                    .offset(offset)
+                    .gesture(
+                        MagnificationGesture()
+                            .onChanged { v in scale = Swift.min(6, Swift.max(1, last * v)) }
+                            .onEnded { _ in last = scale; if scale <= 1 { offset = .zero; lastOffset = .zero } }
+                            .simultaneously(with: DragGesture()
+                                .onChanged { v in
+                                    if scale > 1 { offset = CGSize(width: lastOffset.width + v.translation.width, height: lastOffset.height + v.translation.height) }
+                                }
+                                .onEnded { _ in lastOffset = offset })
+                    )
+                    .onTapGesture(count: 2) {
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            if scale > 1 { scale = 1; last = 1; offset = .zero; lastOffset = .zero } else { scale = 2.5; last = 2.5 }
+                        }
+                    }
+            } placeholder: {
+                ProgressView().tint(.white)
+            }
+            Button(action: close) {
+                Image(systemName: "xmark").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
+                    .frame(width: 38, height: 38).background(.white.opacity(0.18), in: Circle())
+            }
+            .padding(16)
+        }
+    }
+}

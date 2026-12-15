@@ -1,0 +1,127 @@
+import Foundation
+import UIKit
+
+/// Photos are saved on the phone first, then sent to the PC in the background.
+/// The PC analyzes them in its own time, so scanning never waits.
+@MainActor
+final class UploadQueue: ObservableObject {
+    static let shared = UploadQueue()
+
+    @Published private(set) var pending: Int = 0
+    @Published private(set) var sending = false
+    @Published private(set) var lastError: String? = nil
+
+    private let root: URL
+    private var running = false
+    private var timer: Timer?
+
+    private init() {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        root = docs.appendingPathComponent("upload-queue", isDirectory: true)
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        pending = items().count
+        timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { _ in
+            Task { @MainActor in UploadQueue.shared.kick() }
+        }
+    }
+
+    private func items() -> [URL] {
+        let all = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        return all.filter { FileManager.default.fileExists(atPath: $0.appendingPathComponent("meta.json").path) }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    /// Save the photo on the phone and start sending.
+    func add(_ packet: CapturePacket) {
+        var meta = packet.meta
+        let now = Date()
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        meta["taken"] = f.string(from: now)
+        let stamp = String(format: "%.0f", now.timeIntervalSince1970 * 1000)
+        let qid = stamp + "-" + UUID().uuidString.prefix(8).lowercased()
+        meta["qid"] = qid
+        let dir = root.appendingPathComponent(qid, isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try packet.jpeg.write(to: dir.appendingPathComponent("image.jpg"))
+            if let d = packet.depth { try d.write(to: dir.appendingPathComponent("depth.bin")) }
+            if let c = packet.confidence { try c.write(to: dir.appendingPathComponent("conf.bin")) }
+            let m = try JSONSerialization.data(withJSONObject: meta)
+            try m.write(to: dir.appendingPathComponent("meta.json"))   // last: marks the item complete
+        } catch {
+            lastError = tr("مقدرتش أحفظ الصورة على الموبايل", "Couldn't save the photo on the phone")
+        }
+        pending = items().count
+        kick()
+    }
+
+    /// Send whatever is waiting. Safe to call any time.
+    func kick() {
+        if running { return }
+        let host = UserDefaults.standard.string(forKey: "host") ?? ""
+        if host.isEmpty || items().isEmpty { pending = items().count; return }
+        running = true
+        sending = true
+        var bg: UIBackgroundTaskIdentifier = .invalid
+        bg = UIApplication.shared.beginBackgroundTask(withName: "uploads") {
+            UIApplication.shared.endBackgroundTask(bg)
+            bg = .invalid
+        }
+        Task {
+            var failures = 0
+            while let item = self.items().first {
+                let ok = await UploadQueue.send(item, host: host)
+                if ok {
+                    try? FileManager.default.removeItem(at: item)
+                    failures = 0
+                    self.lastError = nil
+                } else {
+                    failures += 1
+                    self.lastError = tr("مش قادر يوصل للكمبيوتر، هيحاول تاني لوحده", "Can't reach the PC, will retry automatically")
+                    if failures >= 3 { break }
+                    try? await Task.sleep(nanoseconds: UInt64(failures) * 3_000_000_000)
+                }
+                self.pending = self.items().count
+            }
+            self.pending = self.items().count
+            self.running = false
+            self.sending = false
+            if bg != .invalid { UIApplication.shared.endBackgroundTask(bg) }
+        }
+    }
+
+    nonisolated private static func send(_ dir: URL, host: String) async -> Bool {
+        guard let u = API.url(host, "/upload"),
+              let img = try? Data(contentsOf: dir.appendingPathComponent("image.jpg")),
+              let meta = try? Data(contentsOf: dir.appendingPathComponent("meta.json")) else { return false }
+        var req = URLRequest(url: u)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 60
+        let boundary = "GSort-" + UUID().uuidString
+        req.setValue("multipart/form-data; boundary=" + boundary, forHTTPHeaderField: "Content-Type")
+        var body = Data()
+        func text(_ s: String) { body.append(s.data(using: .utf8)!) }
+        func file(_ name: String, _ filename: String, _ data: Data) {
+            text("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"; filename=\"\(filename)\"\r\n")
+            text("Content-Type: application/octet-stream\r\n\r\n")
+            body.append(data)
+            text("\r\n")
+        }
+        file("image", "photo.jpg", img)
+        if let d = try? Data(contentsOf: dir.appendingPathComponent("depth.bin")) { file("depth", "depth.bin", d) }
+        if let c = try? Data(contentsOf: dir.appendingPathComponent("conf.bin")) { file("confidence", "conf.bin", c) }
+        text("--\(boundary)\r\nContent-Disposition: form-data; name=\"meta\"\r\n\r\n")
+        body.append(meta)
+        text("\r\n--\(boundary)--\r\n")
+        do {
+            let (data, resp) = try await URLSession.shared.upload(for: req, from: body)
+            guard (resp as? HTTPURLResponse)?.statusCode == 200,
+                  let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+            return (j["ok"] as? Bool) == true
+        } catch {
+            return false
+        }
+    }
+}

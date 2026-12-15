@@ -18,6 +18,7 @@ struct StatusLine: Identifiable {
 struct SettingsView: View {
     @Binding var host: String
     @Binding var crop: String
+    var inTab: Bool = false
     @Environment(\.dismiss) private var dismiss
     @State private var lines: [StatusLine] = []
     @State private var testing = false
@@ -95,8 +96,10 @@ struct SettingsView: View {
             .navigationTitle(tr("الإعدادات", "Settings"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(tr("تم", "Done")) { dismiss() }.fontWeight(.semibold)
+                if !inTab {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(tr("تم", "Done")) { dismiss() }.fontWeight(.semibold)
+                    }
                 }
             }
         }
