@@ -80,6 +80,22 @@ struct ContentView: View {
     @FocusState private var binFocused: Bool
 
     private var range: RangeState { RangeState(cm: ar.distanceCM) }
+    @AppStorage("autoShoot") private var autoShoot = false
+    @State private var readySince: Date? = nil
+    @State private var armed = true          // auto capture waits until the phone moves to the next bin
+
+    /// The first thing that is not right yet, or nil when the photo will be good.
+    private var problem: String? {
+        if range != .good { return range.hint }
+        if ar.tilted { return tr("خلّي الموبايل موازي للصندوق (بصّ لتحت عليه)", "Hold the phone flat above the bin") }
+        if ar.dark { return tr("النور ضعيف، قرّب من مكان منوّر", "Too dark, move to better light") }
+        if ar.moving { return tr("ثبّت الموبايل", "Hold the phone still") }
+        return nil
+    }
+    private var guideColor: Color {
+        if range == .unknown { return range.color }
+        return problem == nil ? Color(red: 0.35, green: 0.85, blue: 0.50) : Color(red: 1.0, green: 0.78, blue: 0.25)
+    }
 
     var body: some View {
         ZStack {
@@ -98,11 +114,11 @@ struct ContentView: View {
 
             if mode == .bin {
                 CornerBrackets(length: 34)
-                    .stroke(range.color, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+                    .stroke(guideColor, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
                     .padding(.horizontal, 28)
                     .padding(.top, 130)
                     .padding(.bottom, 230)
-                    .animation(.easeInOut(duration: 0.25), value: range.color)
+                    .animation(.easeInOut(duration: 0.25), value: guideColor)
                     .allowsHitTesting(false)
             } else {
                 LiveOverlay(fruits: live.fruits, crop: Crops.named(crop))
@@ -136,6 +152,7 @@ struct ContentView: View {
             }
         }
         .onChange(of: crop) { _, c in live.crop = Crops.named(c) }
+        .onReceive(Timer.publish(every: 0.3, on: .main, in: .common).autoconnect()) { _ in autoTick() }
         .onDisappear { visible = false; ar.pause() }
         .sheet(isPresented: $showSettings) {
             SettingsView(host: $host, crop: $crop)
@@ -182,6 +199,15 @@ struct ContentView: View {
 
                 Spacer()
 
+                Button { autoShoot.toggle(); armed = true; readySince = nil } label: {
+                    Text("AUTO")
+                        .font(.system(size: 11, weight: .heavy, design: .rounded))
+                        .foregroundStyle(autoShoot ? .black : .white)
+                        .frame(width: 46, height: 30)
+                        .background(autoShoot ? Color(red: 0.35, green: 0.85, blue: 0.50) : Color.black.opacity(0.45), in: Capsule())
+                }
+                .accessibilityLabel(tr("تصوير تلقائي", "Auto capture"))
+
                 Button { showSettings = true } label: {
                     Image(systemName: "slider.horizontal.3")
                         .font(.system(size: 16, weight: .semibold))
@@ -191,7 +217,7 @@ struct ContentView: View {
                 }
                 .accessibilityLabel(tr("الإعدادات", "Settings"))
             }
-            Text(range.hint)
+            Text(problem ?? (autoShoot ? tr("ثابت… هيصوّر لوحده", "Steady… capturing automatically") : tr("جاهز، صوّر", "Ready, take the photo")))
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(.white.opacity(0.9))
                 .shadow(color: .black.opacity(0.5), radius: 3)
@@ -346,6 +372,23 @@ struct ContentView: View {
             .padding(.horizontal, 12).padding(.vertical, 7)
             .background(Color.black.opacity(0.45), in: Capsule())
             .onTapGesture { queue.kick() }
+        }
+    }
+
+    /// Auto capture: everything right for a second -> take the photo once, then wait for the next bin.
+    private func autoTick() {
+        guard autoShoot, mode == .bin, visible, lots.current != nil, !host.isEmpty else { readySince = nil; return }
+        if problem != nil {
+            readySince = nil
+            if ar.moving || range != .good { armed = true }
+            return
+        }
+        guard armed else { return }
+        if readySince == nil { readySince = Date(); return }
+        if Date().timeIntervalSince(readySince!) >= 1.0 {
+            readySince = nil
+            armed = false
+            shoot()
         }
     }
 

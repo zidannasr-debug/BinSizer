@@ -16,6 +16,11 @@ final class ARManager: NSObject, ObservableObject {
     let session = ARSession()
     @Published var distanceText: String = "—"
     @Published var distanceCM: Double = 0
+    @Published var dark = false
+    @Published var moving = false
+    @Published var tilted = false
+    private var lastPos: simd_float3? = nil
+    private var lastFwd: simd_float3? = nil
     @Published var supported: Bool = ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth)
 
     private let ciContext = CIContext()
@@ -42,7 +47,25 @@ final class ARManager: NSObject, ObservableObject {
     }
 
     private func updateDistance() {
-        guard let depthMap = session.currentFrame?.sceneDepth?.depthMap else { return }
+        guard let frame = session.currentFrame else { return }
+        // light, steadiness and angle, for the capture hints
+        if let li = frame.lightEstimate { dark = li.ambientIntensity < 300 }
+        let t = frame.camera.transform
+        let pos = simd_float3(t.columns.3.x, t.columns.3.y, t.columns.3.z)
+        let fwd = -simd_float3(t.columns.2.x, t.columns.2.y, t.columns.2.z)
+        if let lp = lastPos, let lf = lastFwd {
+            let move = simd_length(pos - lp)
+            let turn = acos(max(-1, min(1, simd_dot(simd_normalize(fwd), simd_normalize(lf)))))
+            var tracking = false
+            if case .normal = frame.camera.trackingState { tracking = true }
+            moving = move > 0.012 || turn > 0.03 || !tracking
+        }
+        lastPos = pos
+        lastFwd = fwd
+        // looking straight down at the bin: forward points along -y (gravity)
+        let down = acos(max(-1, min(1, -simd_normalize(fwd).y)))
+        tilted = down > 0.40   // about 23 degrees
+        guard let depthMap = frame.sceneDepth?.depthMap else { return }
         let z = ARManager.centerDepth(depthMap)
         distanceCM = z > 0 ? Double(z) * 100.0 : 0
         distanceText = z > 0 ? String(format: tr("%.0f سم", "%.0f cm"), distanceCM) : "—"

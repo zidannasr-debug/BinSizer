@@ -126,6 +126,7 @@ struct MainTabs: View {
                 .tag(AppTab.settings)
         }
         .tint(brandGreen)
+        .task { UploadQueue.askPermission() }
         .task(id: host) {
             await lots.sync(host: host)
             queue.kick()

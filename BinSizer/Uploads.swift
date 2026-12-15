@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import UserNotifications
 
 /// Photos are saved on the phone first, then sent to the PC in the background.
 /// The PC analyzes them in its own time, so scanning never waits.
@@ -85,10 +86,51 @@ final class UploadQueue: ObservableObject {
                 self.pending = self.items().count
             }
             self.pending = self.items().count
+            let sentAll = self.pending == 0 && failures == 0
             self.running = false
             self.sending = false
+            if sentAll { self.watchAnalysis(host: host) } else { self.endBackground() }
+        }
+    }
+
+    private var watching = false
+
+    /// After the last photo is sent, wait for the PC to finish and tell the user.
+    private func watchAnalysis(host: String) {
+        if watching { endBackground(); return }
+        watching = true
+        Task {
+            var rounds = 0
+            while rounds < 120 {
+                rounds += 1
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                if !self.items().isEmpty { break }   // new photos came in: the next round will watch
+                guard let u = API.url(host, "/api/queue") else { break }
+                guard let res = try? await URLSession.shared.data(from: u),
+                      let j = try? JSONSerialization.jsonObject(with: res.0) as? [String: Any] else { continue }
+                let left = (j["pending"] as? Int) ?? 0
+                let busy = ((j["busy"] as? String) ?? "").isEmpty == false
+                if left == 0 && !busy {
+                    UploadQueue.notify(tr("التحليل خلص", "Analysis finished"),
+                                       tr("كل الصور اتحللت. افتح الإحصائيات علشان تشوف النتايج.", "All photos are analyzed. Open Statistics to see the results."))
+                    break
+                }
+            }
+            self.watching = false
             self.endBackground()
         }
+    }
+
+    static func askPermission() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    nonisolated static func notify(_ title: String, _ body: String) {
+        let c = UNMutableNotificationContent()
+        c.title = title
+        c.body = body
+        c.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil))
     }
 
     func endBackground() {
