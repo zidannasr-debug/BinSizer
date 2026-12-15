@@ -15,6 +15,7 @@ struct CapturePacket {
 final class ARManager: NSObject, ObservableObject {
     let session = ARSession()
     @Published var distanceText: String = "—"
+    @Published var distanceCM: Double = 0
     @Published var supported: Bool = ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth)
 
     private let ciContext = CIContext()
@@ -40,7 +41,8 @@ final class ARManager: NSObject, ObservableObject {
     private func updateDistance() {
         guard let depthMap = session.currentFrame?.sceneDepth?.depthMap else { return }
         let z = ARManager.centerDepth(depthMap)
-        distanceText = z > 0 ? String(format: "%.0f سم", Double(z) * 100.0) : "—"
+        distanceCM = z > 0 ? Double(z) * 100.0 : 0
+        distanceText = z > 0 ? String(format: "%.0f سم", distanceCM) : "—"
     }
 
     static func centerDepth(_ buf: CVPixelBuffer) -> Float {
