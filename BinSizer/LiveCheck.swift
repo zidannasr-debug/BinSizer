@@ -6,7 +6,9 @@ import Vision
 // MARK: - Crops (shared by both modes)
 
 struct Crop {
-    let name: String
+    let name: String           // key sent to the PC (Arabic)
+    let en: String
+    var display: String { tr(name, en) }
     let sizeBounds: [Double]   // mm, class limits
     let dmin: Double
     let dmax: Double
@@ -14,15 +16,15 @@ struct Crop {
 
 enum Crops {
     static let all: [Crop] = [
-        Crop(name: "برتقال", sizeBounds: [55, 65, 75, 85], dmin: 50, dmax: 120),
-        Crop(name: "يوسفي", sizeBounds: [45, 55, 65, 75], dmin: 40, dmax: 100),
-        Crop(name: "ليمون", sizeBounds: [45, 55, 65, 75], dmin: 35, dmax: 100),
+        Crop(name: "برتقال", en: "Orange", sizeBounds: [55, 65, 75, 85], dmin: 50, dmax: 120),
+        Crop(name: "يوسفي", en: "Mandarin", sizeBounds: [45, 55, 65, 75], dmin: 40, dmax: 100),
+        Crop(name: "ليمون", en: "Lemon", sizeBounds: [45, 55, 65, 75], dmin: 35, dmax: 100),
     ]
     static func named(_ n: String) -> Crop { all.first { $0.name == n } ?? all[0] }
 
     static func labels(_ b: [Double]) -> [String] {
-        guard let first = b.first, let last = b.last else { return ["الكل"] }
-        var out = ["أقل من \(Int(first))"]
+        guard let first = b.first, let last = b.last else { return [tr("الكل", "All")] }
+        var out = [tr("أقل من \(Int(first))", "< \(Int(first))")]
         for i in 0..<(b.count - 1) { out.append("\(Int(b[i]))–\(Int(b[i + 1]))") }
         out.append("\(Int(last))+")
         return out
@@ -61,7 +63,7 @@ final class LiveDetector: ObservableObject {
 
     init() {
         guard let url = Bundle.main.url(forResource: "FruitDetector", withExtension: "mlmodelc") else {
-            modelError = "موديل الفحص اللايف مش موجود في النسخة دي من التطبيق."
+            modelError = tr("موديل الفحص اللايف مش موجود في النسخة دي من التطبيق.", "The Live Check model is missing from this version of the app.")
             return
         }
         do {
@@ -72,7 +74,7 @@ final class LiveDetector: ObservableObject {
             req.imageCropAndScaleOption = .scaleFill
             request = req
         } catch {
-            modelError = "الموديل ما اشتغلش: \(error.localizedDescription)"
+            modelError = tr("الموديل ما اشتغلش: ", "The model failed to start: ") + error.localizedDescription
         }
     }
 
@@ -207,13 +209,13 @@ struct LiveStatsPanel: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("\(fruits.count)")
                         .font(.system(size: 30, weight: .semibold, design: .rounded)).monospacedDigit()
-                    Text("حبة").font(.caption).foregroundStyle(.white.opacity(0.6))
+                    Text(tr("حبة", "fruits")).font(.caption).foregroundStyle(.white.opacity(0.6))
                 }
                 Spacer()
                 VStack(alignment: .leading, spacing: 0) {
                     Text(String(format: "%.1f", mean))
                         .font(.system(size: 30, weight: .semibold, design: .rounded)).monospacedDigit()
-                    Text("متوسط القطر (مم)").font(.caption).foregroundStyle(.white.opacity(0.6))
+                    Text(tr("متوسط القطر (مم)", "Mean diameter (mm)")).font(.caption).foregroundStyle(.white.opacity(0.6))
                 }
                 Spacer()
                 Button(action: onFreeze) {
@@ -223,7 +225,7 @@ struct LiveStatsPanel: View {
                         .frame(width: 56, height: 56)
                         .background(Color.white, in: Circle())
                 }
-                .accessibilityLabel(frozen ? "كمّل" : "ثبّت")
+                .accessibilityLabel(frozen ? tr("كمّل", "Resume") : tr("ثبّت", "Freeze"))
             }
             HStack(alignment: .bottom, spacing: 6) {
                 ForEach(Array(labels.enumerated()), id: \.offset) { pair in
@@ -240,7 +242,7 @@ struct LiveStatsPanel: View {
             }
             .frame(height: 64)
             HStack {
-                Text(frozen ? "الصورة متثبّتة" : "فحص على الآيفون نفسه")
+                Text(frozen ? tr("الصورة متثبّتة", "Frozen") : tr("فحص على الآيفون نفسه", "Running on this iPhone"))
                 Spacer()
                 Text(String(format: "%.0f fps", fps)).monospacedDigit()
             }

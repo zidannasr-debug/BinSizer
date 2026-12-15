@@ -21,13 +21,15 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var lines: [StatusLine] = []
     @State private var testing = false
+    @AppStorage("lang") private var lang: String = AppPrefs.lang
+    @AppStorage("appearance") private var appearance: String = Appearance.system.rawValue
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
                     HStack {
-                        Text("العنوان")
+                        Text(tr("العنوان", "Address"))
                         Spacer(minLength: 16)
                         TextField("192.168.1.20", text: $host)
                             .keyboardType(.numbersAndPunctuation)
@@ -43,7 +45,7 @@ struct SettingsView: View {
                         test()
                     } label: {
                         HStack {
-                            Text("اختبار الاتصال")
+                            Text(tr("اختبار الاتصال", "Test connection"))
                             Spacer()
                             if testing { ProgressView() }
                         }
@@ -57,32 +59,44 @@ struct SettingsView: View {
                         }
                     }
                 } header: {
-                    Text("الكمبيوتر")
+                    Text(tr("الكمبيوتر", "PC"))
                 } footer: {
-                    Text("العنوان بيظهر في الصفحة الرئيسية في برنامج G-sort على الكمبيوتر. لازم الموبايل والكمبيوتر يكونوا على نفس الشبكة.")
+                    Text(tr("العنوان بيظهر في الصفحة الرئيسية في برنامج G-sort على الكمبيوتر. لازم الموبايل والكمبيوتر يكونوا على نفس الشبكة.", "The address is shown on the Home page of G-sort on the PC. The phone and the PC must be on the same network."))
                 }
 
                 Section {
-                    Picker("الصنف", selection: $crop) {
-                        ForEach(Crops.all, id: \.name) { c in Text(c.name).tag(c.name) }
+                    Picker(tr("الصنف", "Crop"), selection: $crop) {
+                        ForEach(Crops.all, id: \.name) { c in Text(c.display).tag(c.name) }
                     }
                 } header: {
-                    Text("التصوير")
+                    Text(tr("التصوير", "Scanning"))
+                }
+
+                Section {
+                    Picker(tr("اللغة", "Language"), selection: $lang) {
+                        Text("العربية").tag("ar")
+                        Text("English").tag("en")
+                    }
+                    Picker(tr("المظهر", "Appearance"), selection: $appearance) {
+                        ForEach(Appearance.allCases, id: \.rawValue) { a in Text(a.title).tag(a.rawValue) }
+                    }
+                } header: {
+                    Text(tr("عام", "General"))
                 }
 
                 Section {
                     HStack {
-                        Text("الإصدار")
+                        Text(tr("الإصدار", "Version"))
                         Spacer()
                         Text(appVersion).foregroundStyle(.secondary).monospacedDigit()
                     }
                 }
             }
-            .navigationTitle("الإعدادات")
+            .navigationTitle(tr("الإعدادات", "Settings"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("تم") { dismiss() }.fontWeight(.semibold)
+                    Button(tr("تم", "Done")) { dismiss() }.fontWeight(.semibold)
                 }
             }
         }
@@ -100,15 +114,15 @@ struct SettingsView: View {
             var out: [StatusLine] = []
             do {
                 let p = try await API.ping(host: h)
-                out.append(p.ok ? StatusLine(kind: .ok, text: "متصل بالكمبيوتر")
-                                : StatusLine(kind: .warn, text: "الكمبيوتر رد، بس فيه مشكلة"))
-                out.append(p.ai == true ? StatusLine(kind: .ok, text: "موديل الذكاء الاصطناعي شغال")
-                                        : StatusLine(kind: .warn, text: "الموديل مش متحمّل، شغال بالطريقة التقليدية"))
+                out.append(p.ok ? StatusLine(kind: .ok, text: tr("متصل بالكمبيوتر", "Connected to the PC"))
+                                : StatusLine(kind: .warn, text: tr("الكمبيوتر رد، بس فيه مشكلة", "The PC answered, but reported a problem")))
+                out.append(p.ai == true ? StatusLine(kind: .ok, text: tr("موديل الذكاء الاصطناعي شغال", "AI model is running"))
+                                        : StatusLine(kind: .warn, text: tr("الموديل مش متحمّل، شغال بالطريقة التقليدية", "AI model not loaded, using the classic method")))
                 if p.defect_model == true {
-                    out.append(StatusLine(kind: .ok, text: "موديل العيوب شغال"))
+                    out.append(StatusLine(kind: .ok, text: tr("موديل العيوب شغال", "Defect model is running")))
                 }
             } catch {
-                out.append(StatusLine(kind: .fail, text: "مش قادر يوصل. اتأكد إن run.bat شغال والعنوان صح."))
+                out.append(StatusLine(kind: .fail, text: tr("مش قادر يوصل. اتأكد إن G-sort شغال على الكمبيوتر والعنوان صح.", "Can't connect. Make sure G-sort is running on the PC and the address is right.")))
             }
             await MainActor.run {
                 lines = out

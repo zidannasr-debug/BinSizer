@@ -27,25 +27,25 @@ struct ResultView: View {
 
                     let sizes = result.sizes ?? []
                     if !sizes.isEmpty {
-                        Card(title: "توزيع المقاسات", trailing: "مم") {
+                        Card(title: tr("توزيع المقاسات", "Size distribution"), trailing: tr("مم", "mm")) {
                             SizeBars(items: sizes)
                         }
                     }
 
                     let colors = result.colors ?? []
                     if !colors.isEmpty {
-                        Card(title: "اللون") {
+                        Card(title: tr("اللون", "Colour")) {
                             ColorBreakdown(items: colors, tones: fruitTones)
                         }
                     }
 
                     if let d = result.defects, !d.isEmpty {
-                        Card(title: "العيوب") {
+                        Card(title: tr("العيوب", "Defects")) {
                             DefectList(items: d)
                         }
                     }
 
-                    Label("النتيجة اتحفظت على الكمبيوتر", systemImage: "checkmark.circle")
+                    Label(tr("النتيجة اتحفظت على الكمبيوتر", "Result saved on the PC"), systemImage: "checkmark.circle")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -56,7 +56,7 @@ struct ResultView: View {
             .background(Color(.systemGroupedBackground))
             .safeAreaInset(edge: .bottom) {
                 Button(action: onClose) {
-                    Text("الصندوق اللي بعده")
+                    Text(tr("الصندوق اللي بعده", "Next bin"))
                         .font(.headline)
                         .frame(maxWidth: .infinity, minHeight: 52)
                         .foregroundStyle(.white)
@@ -67,11 +67,11 @@ struct ResultView: View {
                 .padding(.bottom, 4)
                 .background(.bar)
             }
-            .navigationTitle(result.bin?.isEmpty == false ? result.bin! : "النتيجة")
+            .navigationTitle(result.bin?.isEmpty == false ? result.bin! : tr("النتيجة", "Result"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("إغلاق", action: onClose)
+                    Button(tr("إغلاق", "Close"), action: onClose)
                 }
             }
         }
@@ -80,27 +80,27 @@ struct ResultView: View {
     private var summaryCard: some View {
         VStack(spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 0) {
-                BigStat(value: "\(result.count ?? 0)", unit: "حبة", label: "العدد")
+                BigStat(value: "\(result.count ?? 0)", unit: tr("حبة", "fruits"), label: tr("العدد", "Count"))
                 Divider().frame(height: 44)
-                BigStat(value: fmt1(result.mean), unit: "مم", label: "متوسط القطر")
+                BigStat(value: fmt1(result.mean), unit: tr("مم", "mm"), label: tr("متوسط القطر", "Mean diameter"))
             }
             .padding(.vertical, 14)
 
             Divider()
 
             HStack(spacing: 0) {
-                SmallStat(label: "المدى", value: "\(fmt0(result.min))–\(fmt0(result.max)) مم")
+                SmallStat(label: tr("المدى", "Range"), value: "\(fmt0(result.min))–\(fmt0(result.max)) " + tr("مم", "mm"))
                 Divider().frame(height: 30)
-                SmallStat(label: "الانحراف", value: "± \(fmt1(result.std)) مم")
+                SmallStat(label: tr("الانحراف", "Spread"), value: "± \(fmt1(result.std)) " + tr("مم", "mm"))
                 Divider().frame(height: 30)
-                SmallStat(label: "بعيوب", value: "\(fmt1(result.blemished_pct))٪",
+                SmallStat(label: tr("بعيوب", "Defective"), value: "\(fmt1(result.blemished_pct))" + tr("٪", "%"),
                           highlight: (result.blemished_pct ?? 0) > 5)
             }
             .padding(.vertical, 12)
 
             Divider()
 
-            Text("اتقاس \(result.measured ?? 0) حبة كاملة · المسافة \(fmt0(result.distance_cm)) سم")
+            Text(tr("اتقاس \(result.measured ?? 0) حبة كاملة · المسافة \(fmt0(result.distance_cm)) سم", "\(result.measured ?? 0) whole fruits measured · distance \(fmt0(result.distance_cm)) cm") + lotLine)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -108,6 +108,11 @@ struct ResultView: View {
                 .padding(.vertical, 10)
         }
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private var lotLine: String {
+        guard let l = result.lot, !l.isEmpty else { return "" }
+        return " · " + tr("لوت", "Lot") + " " + l + ((result.farm ?? "").isEmpty ? "" : " (" + (result.farm ?? "") + ")")
     }
 
     private func decodedImage() -> UIImage? {
@@ -206,7 +211,7 @@ struct SizeBars: View {
                         .font(.footnote.weight(.semibold))
                         .monospacedDigit()
                         .frame(width: 28, alignment: .trailing)
-                    Text("\(Int((Double(it.n) / Double(total) * 100).rounded()))٪")
+                    Text("\(Int((Double(it.n) / Double(total) * 100).rounded()))" + tr("٪", "%"))
                         .font(.caption)
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
@@ -251,7 +256,7 @@ struct ColorBreakdown: View {
                         Text("\(it.n)")
                             .font(.footnote.weight(.semibold))
                             .monospacedDigit()
-                        Text("\(Int((Double(it.n) / Double(total) * 100).rounded()))٪")
+                        Text("\(Int((Double(it.n) / Double(total) * 100).rounded()))" + tr("٪", "%"))
                             .font(.caption)
                             .monospacedDigit()
                             .foregroundStyle(.secondary)

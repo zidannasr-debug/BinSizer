@@ -24,6 +24,8 @@ struct AnalyzeResult: Codable {
     let defects: [NamedCount]?
     let image_b64: String?
     let bin: String?
+    let lot: String?
+    let farm: String?
 }
 
 struct PingResult: Codable {
@@ -50,6 +52,24 @@ enum API {
         req.timeoutInterval = 6
         let (data, _) = try await URLSession.shared.data(for: req)
         return try JSONDecoder().decode(PingResult.self, from: data)
+    }
+
+    static func lots(host: String) async -> [Lot]? {
+        guard let u = url(host, "/api/lots") else { return nil }
+        var req = URLRequest(url: u)
+        req.timeoutInterval = 5
+        guard let (data, _) = try? await URLSession.shared.data(for: req) else { return nil }
+        return try? JSONDecoder().decode([Lot].self, from: data)
+    }
+
+    static func addLot(host: String, lot: Lot) async {
+        guard let u = url(host, "/api/lots") else { return }
+        var req = URLRequest(url: u)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 5
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONEncoder().encode(lot)
+        _ = try? await URLSession.shared.data(for: req)
     }
 
     static func analyze(host: String, packet: CapturePacket) async throws -> AnalyzeResult {

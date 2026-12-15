@@ -5,8 +5,7 @@ import UIKit
 struct BinSizerApp: App {
     var body: some Scene {
         WindowGroup {
-            ContentView()
-                .environment(\.layoutDirection, .rightToLeft)
+            RootView()
         }
     }
 }
@@ -39,10 +38,10 @@ enum RangeState {
 
     var hint: String {
         switch self {
-        case .unknown: return "وجّه الكاميرا على الصندوق"
-        case .tooClose: return "ارفع الموبايل لفوق شوية"
-        case .tooFar: return "نزّل الموبايل لتحت شوية"
-        case .good: return "المسافة مظبوطة"
+        case .unknown: return tr("وجّه الكاميرا على الصندوق", "Point the camera at the bin")
+        case .tooClose: return tr("ارفع الموبايل لفوق شوية", "Move the phone a bit higher")
+        case .tooFar: return tr("نزّل الموبايل لتحت شوية", "Move the phone a bit lower")
+        case .good: return tr("المسافة مظبوطة", "Distance is good")
         }
     }
 }
@@ -65,6 +64,8 @@ enum AppMode: String { case bin, live }
 struct ContentView: View {
     @StateObject private var ar = ARManager()
     @StateObject private var live = LiveDetector()
+    @StateObject private var lots = LotStore()
+    @State private var showLots = false
     @State private var mode: AppMode = .bin
     @AppStorage("host") private var host: String = ""
     @AppStorage("crop") private var crop: String = "برتقال"
@@ -85,9 +86,9 @@ struct ContentView: View {
                 Color.black.ignoresSafeArea()
                 VStack(spacing: 10) {
                     Image(systemName: "sensor.fill").font(.system(size: 34)).foregroundStyle(.white.opacity(0.6))
-                    Text("الجهاز ده مفيهوش حساس LiDAR")
+                    Text(tr("الجهاز ده مفيهوش حساس LiDAR", "This phone has no LiDAR sensor"))
                         .font(.headline).foregroundStyle(.white)
-                    Text("التطبيق محتاج iPhone Pro")
+                    Text(tr("التطبيق محتاج iPhone Pro", "G-sort needs an iPhone Pro"))
                         .font(.subheadline).foregroundStyle(.white.opacity(0.6))
                 }
             }
@@ -116,6 +117,9 @@ struct ContentView: View {
         .onAppear {
             ar.start()
             live.crop = Crops.named(crop)
+            let h = host
+            let st = lots
+            Task { await st.sync(host: h) }
             if host.isEmpty { showSettings = true }
         }
         .onChange(of: mode) { _, m in
@@ -131,14 +135,18 @@ struct ContentView: View {
         .onDisappear { ar.pause() }
         .sheet(isPresented: $showSettings) {
             SettingsView(host: $host, crop: $crop)
-                .environment(\.layoutDirection, .rightToLeft)
+                .environment(\.layoutDirection, AppPrefs.isArabic ? .rightToLeft : .leftToRight)
         }
         .fullScreenCover(item: $resultBox) { box in
             ResultView(result: box.result) { resultBox = nil }
-                .environment(\.layoutDirection, .rightToLeft)
+                .environment(\.layoutDirection, AppPrefs.isArabic ? .rightToLeft : .leftToRight)
         }
-        .alert("تعذّر التحليل", isPresented: Binding(get: { errorText != nil }, set: { if !$0 { errorText = nil } })) {
-            Button("حسناً", role: .cancel) {}
+        .sheet(isPresented: $showLots) {
+            LotPickerView(store: lots, host: host)
+                .environment(\.layoutDirection, AppPrefs.isArabic ? .rightToLeft : .leftToRight)
+        }
+        .alert(tr("تعذّر التحليل", "Analysis failed"), isPresented: Binding(get: { errorText != nil }, set: { if !$0 { errorText = nil } })) {
+            Button(tr("حسناً", "OK"), role: .cancel) {}
         } message: {
             Text(errorText ?? "")
         }
@@ -147,7 +155,7 @@ struct ContentView: View {
     private var topBar: some View {
         VStack(spacing: 10) {
             Picker("", selection: $mode) {
-                Text("فحص صندوق").tag(AppMode.bin)
+                Text(tr("فحص صندوق", "Bin scan")).tag(AppMode.bin)
                 Text("Live Check").tag(AppMode.live)
             }
             .pickerStyle(.segmented)
@@ -175,7 +183,7 @@ struct ContentView: View {
                         .frame(width: 38, height: 38)
                         .background(Color.black.opacity(0.45), in: Circle())
                 }
-                .accessibilityLabel("الإعدادات")
+                .accessibilityLabel(tr("الإعدادات", "Settings"))
             }
             Text(range.hint)
                 .font(.footnote.weight(.medium))
@@ -186,14 +194,44 @@ struct ContentView: View {
         .padding(.top, 8)
     }
 
+    private var lotButton: some View {
+        Button { showLots = true } label: {
+            HStack(spacing: 8) {
+                Image(systemName: lots.current == nil ? "exclamationmark.circle.fill" : "leaf.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(lots.current == nil ? Color(red: 1.0, green: 0.78, blue: 0.25) : Color(red: 0.45, green: 0.85, blue: 0.55))
+                if let l = lots.current {
+                    Text(tr("لوت", "Lot") + " " + l.code)
+                        .font(.subheadline.weight(.semibold))
+                    if !l.farm.isEmpty {
+                        Text("· " + l.farm)
+                            .font(.subheadline)
+                            .foregroundStyle(.white.opacity(0.7))
+                            .lineLimit(1)
+                    }
+                } else {
+                    Text(tr("اختار اللوت قبل التصوير", "Choose a lot before scanning"))
+                        .font(.subheadline.weight(.semibold))
+                }
+                Spacer()
+                Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)).foregroundStyle(.white.opacity(0.6))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .frame(height: 40)
+            .background(Color.white.opacity(lots.current == nil ? 0.18 : 0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+    }
+
     private var bottomBar: some View {
         VStack(spacing: 18) {
+            lotButton
             HStack(spacing: 10) {
                 HStack(spacing: 8) {
                     Image(systemName: "shippingbox")
                         .font(.system(size: 14))
                         .foregroundStyle(.white.opacity(0.6))
-                    TextField("", text: $binName, prompt: Text("رقم الصندوق").foregroundStyle(.white.opacity(0.45)))
+                    TextField("", text: $binName, prompt: Text(tr("رقم الصندوق", "Bin number")).foregroundStyle(.white.opacity(0.45)))
                         .focused($binFocused)
                         .submitLabel(.done)
                         .foregroundStyle(.white)
@@ -215,7 +253,7 @@ struct ContentView: View {
             .buttonStyle(ShutterStyle())
             .disabled(busy || !ar.supported)
             .opacity(ar.supported ? 1 : 0.4)
-            .accessibilityLabel("تصوير")
+            .accessibilityLabel(tr("تصوير", "Capture"))
         }
         .padding(.horizontal, 16)
         .padding(.top, 16)
@@ -228,12 +266,12 @@ struct ContentView: View {
         Menu {
             ForEach(Crops.all, id: \.name) { c in
                 Button { crop = c.name } label: {
-                    if c.name == crop { Label(c.name, systemImage: "checkmark") } else { Text(c.name) }
+                    if c.name == crop { Label(c.display, systemImage: "checkmark") } else { Text(c.display) }
                 }
             }
         } label: {
             HStack(spacing: 6) {
-                Text(Crops.named(crop).name)
+                Text(Crops.named(crop).display)
                     .font(.subheadline.weight(.semibold))
                 Image(systemName: "chevron.down")
                     .font(.system(size: 10, weight: .bold))
@@ -278,9 +316,9 @@ struct ContentView: View {
             Color.black.opacity(0.4).ignoresSafeArea()
             VStack(spacing: 14) {
                 ProgressView().controlSize(.large).tint(.white)
-                Text("جاري التحليل")
+                Text(tr("جاري التحليل", "Analyzing"))
                     .font(.headline).foregroundStyle(.white)
-                Text("الصورة بتتحلّل على الكمبيوتر")
+                Text(tr("الصورة بتتحلّل على الكمبيوتر", "The photo is being analyzed on the PC"))
                     .font(.footnote).foregroundStyle(.white.opacity(0.65))
             }
             .padding(.horizontal, 32).padding(.vertical, 26)
@@ -292,9 +330,11 @@ struct ContentView: View {
     private func shoot() {
         if busy { return }
         if host.isEmpty { showSettings = true; return }
+        guard let lot = lots.current else { showLots = true; return }
         binFocused = false
-        guard let packet = ar.capture(bin: binName, crop: crop) else {
-            errorText = "الكاميرا لسه بتجهز. استنى ثانية وجرّب تاني."
+        guard let packet = ar.capture(bin: binName, crop: crop,
+                                      extra: ["lot": lot.code, "farm": lot.farm, "lang": AppPrefs.lang]) else {
+            errorText = tr("الكاميرا لسه بتجهز. استنى ثانية وجرّب تاني.", "The camera is still starting. Wait a second and try again.")
             return
         }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -309,13 +349,13 @@ struct ContentView: View {
                         resultBox = ResultBox(result: r)
                         binName = ContentView.nextName(binName)
                     } else {
-                        errorText = r.message ?? "الكمبيوتر رجّع خطأ أثناء التحليل."
+                        errorText = r.message ?? tr("الكمبيوتر رجّع خطأ أثناء التحليل.", "The PC returned an error while analyzing.")
                     }
                 }
             } catch {
                 await MainActor.run {
                     busy = false
-                    errorText = "مش قادر يوصل للكمبيوتر. اتأكد إن run.bat شغال وإن الموبايل والكمبيوتر على نفس الشبكة."
+                    errorText = tr("مش قادر يوصل للكمبيوتر. اتأكد إن G-sort شغال على الكمبيوتر وإن الموبايل والكمبيوتر على نفس الشبكة.", "Can't reach the PC. Make sure G-sort is running on the PC and the phone is on the same network.")
                 }
             }
         }

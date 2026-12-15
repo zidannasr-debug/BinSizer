@@ -45,7 +45,7 @@ final class ARManager: NSObject, ObservableObject {
         guard let depthMap = session.currentFrame?.sceneDepth?.depthMap else { return }
         let z = ARManager.centerDepth(depthMap)
         distanceCM = z > 0 ? Double(z) * 100.0 : 0
-        distanceText = z > 0 ? String(format: "%.0f سم", distanceCM) : "—"
+        distanceText = z > 0 ? String(format: tr("%.0f سم", "%.0f cm"), distanceCM) : "—"
     }
 
     static func centerDepth(_ buf: CVPixelBuffer) -> Float {
@@ -87,7 +87,7 @@ final class ARManager: NSObject, ObservableObject {
     }
 
     /// Take the current frame: full camera picture + LiDAR depth + lens data.
-    func capture(bin: String, crop: String) -> CapturePacket? {
+    func capture(bin: String, crop: String, extra: [String: Any] = [:]) -> CapturePacket? {
         guard let frame = session.currentFrame else { return nil }
         let ci = CIImage(cvPixelBuffer: frame.capturedImage)
         let quality = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
@@ -110,7 +110,7 @@ final class ARManager: NSObject, ObservableObject {
         }
         let k = frame.camera.intrinsics
         let res = frame.camera.imageResolution
-        let meta: [String: Any] = [
+        var meta: [String: Any] = [
             "fx": Double(k.columns.0.x),
             "fy": Double(k.columns.1.y),
             "cx": Double(k.columns.2.x),
@@ -123,6 +123,7 @@ final class ARManager: NSObject, ObservableObject {
             "bin": bin,
             "crop": crop
         ]
+        for (k, v) in extra { meta[k] = v }
         return CapturePacket(jpeg: jpeg, depth: depthData, confidence: confData, meta: meta)
     }
 }
