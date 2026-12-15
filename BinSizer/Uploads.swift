@@ -14,6 +14,7 @@ final class UploadQueue: ObservableObject {
     private let root: URL
     private var running = false
     private var timer: Timer?
+    private var bgTask: UIBackgroundTaskIdentifier = .invalid
 
     private init() {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -64,10 +65,8 @@ final class UploadQueue: ObservableObject {
         if host.isEmpty || items().isEmpty { pending = items().count; return }
         running = true
         sending = true
-        var bg: UIBackgroundTaskIdentifier = .invalid
-        bg = UIApplication.shared.beginBackgroundTask(withName: "uploads") {
-            UIApplication.shared.endBackgroundTask(bg)
-            bg = .invalid
+        bgTask = UIApplication.shared.beginBackgroundTask(withName: "uploads") {
+            Task { @MainActor in UploadQueue.shared.endBackground() }
         }
         Task {
             var failures = 0
@@ -88,7 +87,14 @@ final class UploadQueue: ObservableObject {
             self.pending = self.items().count
             self.running = false
             self.sending = false
-            if bg != .invalid { UIApplication.shared.endBackgroundTask(bg) }
+            self.endBackground()
+        }
+    }
+
+    func endBackground() {
+        if bgTask != .invalid {
+            UIApplication.shared.endBackgroundTask(bgTask)
+            bgTask = .invalid
         }
     }
 
