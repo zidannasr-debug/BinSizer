@@ -2,6 +2,7 @@ import ARKit
 import CoreImage
 import ImageIO
 import UIKit
+import SwiftUI
 
 struct CapturePacket {
     let jpeg: Data
