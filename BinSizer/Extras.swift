@@ -245,3 +245,197 @@ enum ReportPDF {
         return ok ? PDFFile(url: url) : nil
     }
 }
+
+// MARK: - Defect marks on a bin photo (each defect type in its own colour, can be hidden)
+
+extension Color {
+    init(hex: String) {
+        var h = hex.trimmingCharacters(in: .whitespaces)
+        if h.hasPrefix("#") { h.removeFirst() }
+        let v = UInt64(h, radix: 16) ?? 0x888888
+        self.init(red: Double((v >> 16) & 0xff) / 255, green: Double((v >> 8) & 0xff) / 255, blue: Double(v & 0xff) / 255)
+    }
+}
+
+private func defectColor(_ name: String, _ colors: [String: String]) -> Color {
+    if let c = colors[name] { return Color(hex: c) }
+    return defectRed
+}
+
+struct DefectMarks: View {
+    let fruits: [FruitRow]
+    let colors: [String: String]
+    let hidden: Set<String>
+    let hideAll: Bool
+
+    var body: some View {
+        GeometryReader { g in
+            if !hideAll {
+                ForEach(fruits) { f in
+                    if let cx = f.cx, let cy = f.cy, let r = f.r, let d = f.defects.first(where: { !hidden.contains($0) }) {
+                        let rr = r * g.size.width
+                        Circle()
+                            .stroke(defectColor(d, colors), lineWidth: 3)
+                            .frame(width: 2 * rr + 6, height: 2 * rr + 6)
+                            .position(x: cx * g.size.width, y: cy * g.size.height)
+                    }
+                }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+struct DefectLegend: View {
+    let fruits: [FruitRow]
+    let colors: [String: String]
+    @Binding var hidden: Set<String>
+    @Binding var hideAll: Bool
+
+    private var counts: [(String, Int)] {
+        var c: [String: Int] = [:]
+        for f in fruits { for d in f.defects { c[d, default: 0] += 1 } }
+        return c.sorted { $0.value > $1.value }
+    }
+
+    var body: some View {
+        let items = counts
+        if !items.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    Button {
+                        hideAll.toggle()
+                    } label: {
+                        Label(hideAll ? tr("أظهر الكل", "Show all") : tr("إخفاء الكل", "Hide all"), systemImage: hideAll ? "eye" : "eye.slash")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(Color(.secondarySystemGroupedBackground), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    ForEach(items, id: \.0) { pair in
+                        let off = hidden.contains(pair.0) || hideAll
+                        Button {
+                            if hidden.contains(pair.0) { hidden.remove(pair.0) } else { hidden.insert(pair.0) }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Circle().fill(defectColor(pair.0, colors)).frame(width: 10, height: 10)
+                                Text(pair.0).font(.caption.weight(.medium)).strikethrough(off)
+                                Text("\(pair.1)").font(.caption2).foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(Color(.secondarySystemGroupedBackground), in: Capsule())
+                            .opacity(off ? 0.45 : 1)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Size table per crop: diameter range -> weight and count per carton (kept on the PC)
+
+struct SizeRow: Codable, Identifiable, Hashable {
+    var id = UUID()
+    var from: Double
+    var to: Double
+    var g: Double
+    var count: Int
+    enum CodingKeys: String, CodingKey { case from, to, g, count }
+}
+
+struct SizeTableView: View {
+    @AppStorage("crop") private var defaultCrop: String = "برتقال"
+    @State private var crop: String = ""
+    @State private var tables: [String: [SizeRow]] = [:]
+    @State private var loading = true
+    @State private var status = ""
+
+    private var rows: Binding<[SizeRow]> {
+        Binding(get: { tables[crop] ?? [] }, set: { tables[crop] = $0 })
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Picker(tr("الصنف", "Crop"), selection: $crop) {
+                    ForEach(Crops.all, id: \.name) { c in Text(c.display).tag(c.name) }
+                }
+            } footer: {
+                Text(tr("لكل مدى قطر: وزن الحباية بالجرام، وعدد الحبات في الكرتونة (Count). الإنتاج المتوقع في التقارير بيتحسب منهم.",
+                        "For each diameter range: fruit weight in grams and fruits per carton (count). The expected pack-out in reports uses them."))
+            }
+            Section {
+                HStack {
+                    Text(tr("من", "From")).frame(maxWidth: .infinity)
+                    Text(tr("لحد", "To")).frame(maxWidth: .infinity)
+                    Text(tr("وزن جم", "Weight g")).frame(maxWidth: .infinity)
+                    Text("Count").frame(maxWidth: .infinity)
+                }
+                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                ForEach(rows) { $r in
+                    HStack {
+                        numField($r.from)
+                        numField($r.to)
+                        numField($r.g)
+                        TextField("0", value: $r.count, format: .number)
+                            .keyboardType(.numberPad).multilineTextAlignment(.center).frame(maxWidth: .infinity)
+                    }
+                    .monospacedDigit()
+                }
+                .onDelete { idx in rows.wrappedValue.remove(atOffsets: idx) }
+                Button {
+                    let last = rows.wrappedValue.last
+                    let a = last?.to ?? 60
+                    rows.wrappedValue.append(SizeRow(from: a, to: a + 5, g: 0, count: 0))
+                } label: {
+                    Label(tr("مدى جديد", "New range"), systemImage: "plus")
+                }
+            } header: {
+                Text(tr("القطر بالمم", "Diameter in mm"))
+            } footer: {
+                Text(tr("اسحب السطر لليسار علشان تمسحه.", "Swipe a row to delete it."))
+            }
+            if !status.isEmpty {
+                Section { Text(status).font(.footnote).foregroundStyle(.secondary) }
+            }
+        }
+        .navigationTitle(tr("جدول المقاسات", "Size table"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(tr("حفظ", "Save")) { Task { await save() } }.disabled(loading)
+            }
+        }
+        .overlay { if loading { ProgressView() } }
+        .task {
+            if crop.isEmpty { crop = defaultCrop }
+            await load()
+        }
+    }
+
+    private func numField(_ v: Binding<Double>) -> some View {
+        TextField("0", value: v, format: .number)
+            .keyboardType(.decimalPad).multilineTextAlignment(.center).frame(maxWidth: .infinity)
+    }
+
+    private func load() async {
+        if let t = try? await StatsAPI.get([String: [SizeRow]].self, "/api/size_table") {
+            await MainActor.run { tables = t; loading = false }
+        } else {
+            await MainActor.run { loading = false; status = tr("مش قادر يوصل للكمبيوتر", "Can't reach the PC") }
+        }
+    }
+
+    private func save() async {
+        guard let u = StatsAPI.url("/api/size_table") else { return }
+        var req = URLRequest(url: u)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONEncoder().encode(tables)
+        let ok = ((try? await URLSession.shared.data(for: req))?.1 as? HTTPURLResponse)?.statusCode == 200
+        await MainActor.run { status = ok ? tr("✓ اتحفظ على الكمبيوتر", "✓ Saved on the PC") : tr("مقدرتش أحفظ", "Couldn't save") }
+        if ok { await load() }
+    }
+}

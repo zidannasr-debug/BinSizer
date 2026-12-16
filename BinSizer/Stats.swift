@@ -80,6 +80,9 @@ struct FruitRow: Codable, Identifiable, Hashable {
     let blemish: Double
     let defects: [String]
     let checked: Bool?
+    let cx: Double?
+    let cy: Double?
+    let r: Double?
     var id: Int { n }
 }
 
@@ -91,6 +94,8 @@ struct BinMeta: Codable {
     let farm: String
     let fruits: [FruitRow]
     let partial: Int
+    let crop_key: String?
+    let defect_colors: [String: String]?
 }
 
 enum StatsAPI {
@@ -660,6 +665,8 @@ struct BinDetailView: View {
     @State private var failed = false
     @State private var zoom = false
     @State private var fixing: FruitRow? = nil
+    @State private var hiddenDefects: Set<String> = []
+    @State private var hideAllMarks = false
     @State private var classes: [QualityClass] = []
     @State private var saving = false
 
@@ -668,11 +675,15 @@ struct BinDetailView: View {
             VStack(spacing: 14) {
                 AsyncImage(url: StatsAPI.binImage(id, thumb: false)) { img in
                     img.resizable().scaledToFit()
+                        .overlay { if let m = meta { DefectMarks(fruits: m.fruits, colors: m.defect_colors ?? [:], hidden: hiddenDefects, hideAll: hideAllMarks) } }
                 } placeholder: {
                     Color(.tertiarySystemFill).aspectRatio(0.75, contentMode: .fit).overlay(ProgressView())
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .onTapGesture { zoom = true }
+                if let m = meta {
+                    DefectLegend(fruits: m.fruits, colors: m.defect_colors ?? [:], hidden: $hiddenDefects, hideAll: $hideAllMarks)
+                }
                 .overlay(alignment: .bottomTrailing) {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
                         .font(.footnote.weight(.semibold)).foregroundStyle(.white)
@@ -748,9 +759,6 @@ struct BinDetailView: View {
     }
 
     private func load() async {
-        if classes.isEmpty, let c = try? await StatsAPI.get([QualityClass].self, "/api/quality_classes") {
-            await MainActor.run { classes = c }
-        }
         guard let u = StatsAPI.url("/api/bin/" + id) else { return }
         do {
             var req = URLRequest(url: u)
@@ -759,6 +767,9 @@ struct BinDetailView: View {
             let m = try JSONDecoder().decode(BinMeta.self, from: data)
             let s = try JSONDecoder().decode(LotStats.self, from: data)
             await MainActor.run { meta = m; stats = s }
+            if classes.isEmpty, let c = try? await StatsAPI.get([QualityClass].self, "/api/quality_classes", ["crop": m.crop_key ?? ""]) {
+                await MainActor.run { classes = c }   // the defect list of this bin's crop
+            }
         } catch {
             await MainActor.run { failed = true }
         }

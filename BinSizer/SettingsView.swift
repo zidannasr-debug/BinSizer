@@ -82,6 +82,11 @@ struct SettingsView: View {
                     Picker(tr("الصنف", "Crop"), selection: $crop) {
                         ForEach(Crops.all, id: \.name) { c in Text(c.display).tag(c.name) }
                     }
+                    NavigationLink {
+                        SizeTableView()
+                    } label: {
+                        Label(tr("جدول المقاسات (الوزن والـ Count)", "Size table (weight and count)"), systemImage: "tablecells")
+                    }
                 } header: {
                     Text(tr("التصوير", "Scanning"))
                 }
