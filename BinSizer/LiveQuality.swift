@@ -29,7 +29,10 @@ final class LiveQuality: ObservableObject {
     private var request: VNCoreMLRequest?
 
     init() {
-        if let url = Bundle.main.url(forResource: "QualityModel", withExtension: "mlmodelc"),
+        // The model built into the app was trained on sizer pictures only and misjudges iPhone pictures,
+        // so for now Live Check asks the PC (newest model, trained on iPhone reviews) and nothing else.
+        if UserDefaults.standard.bool(forKey: "useBuiltInQualityModel"),
+           let url = Bundle.main.url(forResource: "QualityModel", withExtension: "mlmodelc"),
            let ml = try? MLModel(contentsOf: url, configuration: MLModelConfiguration()),
            let vm = try? VNCoreMLModel(for: ml) {
             let r = VNCoreMLRequest(model: vm)
