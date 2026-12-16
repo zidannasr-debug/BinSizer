@@ -681,14 +681,14 @@ struct BinDetailView: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .onTapGesture { zoom = true }
-                if let m = meta {
-                    DefectLegend(fruits: m.fruits, colors: m.defect_colors ?? [:], hidden: $hiddenDefects, hideAll: $hideAllMarks)
-                }
                 .overlay(alignment: .bottomTrailing) {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
                         .font(.footnote.weight(.semibold)).foregroundStyle(.white)
                         .padding(8).background(.black.opacity(0.45), in: Circle()).padding(10)
                         .allowsHitTesting(false)
+                }
+                if let m = meta {
+                    DefectLegend(fruits: m.fruits, colors: m.defect_colors ?? [:], hidden: $hiddenDefects, hideAll: $hideAllMarks)
                 }
 
                 if let s = stats, let m = meta {
