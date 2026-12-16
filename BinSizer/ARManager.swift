@@ -33,6 +33,10 @@ final class ARManager: NSObject, ObservableObject {
         session.delegate = self
         let config = ARWorldTrackingConfiguration()
         config.frameSemantics = [.sceneDepth]
+        // the camera mode that can also take a full-resolution still while measuring
+        if #available(iOS 16.0, *), let hi = ARWorldTrackingConfiguration.recommendedVideoFormatForHighResolutionFrameCapturing {
+            config.videoFormat = hi
+        }
         session.run(config)
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
@@ -109,10 +113,28 @@ final class ARManager: NSObject, ObservableObject {
         return (data, w, h)
     }
 
-    /// Take the current frame: full camera picture + LiDAR depth + lens data.
-    func capture(bin: String, crop: String, extra: [String: Any] = [:]) -> CapturePacket? {
-        guard let frame = session.currentFrame else { return nil }
-        let ci = CIImage(cvPixelBuffer: frame.capturedImage)
+    /// Take a photo at the camera's highest resolution, with the LiDAR depth of the same moment.
+    /// Falls back to the normal camera frame if the high-resolution still can't be taken.
+    func captureHighRes(bin: String, crop: String, extra: [String: Any] = [:], done: @escaping (CapturePacket?) -> Void) {
+        guard let live = session.currentFrame else { done(nil); return }
+        let finish: (ARFrame?) -> Void = { [weak self] hi in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let p = self?.capture(bin: bin, crop: crop, extra: extra, frame: live, picture: hi)
+                DispatchQueue.main.async { done(p) }
+            }
+        }
+        if #available(iOS 16.0, *) {
+            session.captureHighResolutionFrame { hi, _ in finish(hi) }
+        } else {
+            finish(nil)
+        }
+    }
+
+    /// Build the packet: picture (from `picture` if given, else `frame`) + LiDAR depth + lens data.
+    func capture(bin: String, crop: String, extra: [String: Any] = [:], frame given: ARFrame? = nil, picture: ARFrame? = nil) -> CapturePacket? {
+        guard let frame = given ?? session.currentFrame else { return nil }
+        let pic = picture ?? frame
+        let ci = CIImage(cvPixelBuffer: pic.capturedImage)
         let quality = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
         guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
               let jpeg = ciContext.jpegRepresentation(of: ci, colorSpace: cs, options: [quality: 0.92]) else {
@@ -122,7 +144,7 @@ final class ARManager: NSObject, ObservableObject {
         var confData: Data? = nil
         var dw = 0
         var dh = 0
-        if let sd = frame.sceneDepth {
+        if let sd = pic.sceneDepth ?? frame.sceneDepth {
             let d = ARManager.copyBuffer(sd.depthMap, bytesPerPixel: 4)
             depthData = d.0
             dw = d.1
@@ -131,8 +153,8 @@ final class ARManager: NSObject, ObservableObject {
                 confData = ARManager.copyBuffer(cm, bytesPerPixel: 1).0
             }
         }
-        let k = frame.camera.intrinsics
-        let res = frame.camera.imageResolution
+        let k = pic.camera.intrinsics          // lens data that matches the picture's size
+        let res = pic.camera.imageResolution
         var meta: [String: Any] = [
             "fx": Double(k.columns.0.x),
             "fy": Double(k.columns.1.y),
@@ -144,7 +166,8 @@ final class ARManager: NSObject, ObservableObject {
             "dh": dh,
             "landscape": true,
             "bin": bin,
-            "crop": crop
+            "crop": crop,
+            "hires": picture != nil
         ]
         for (k, v) in extra { meta[k] = v }
         return CapturePacket(jpeg: jpeg, depth: depthData, confidence: confData, meta: meta)

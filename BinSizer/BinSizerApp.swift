@@ -411,17 +411,20 @@ struct ContentView: View {
         if host.isEmpty { showSettings = true; return }
         guard let lot = lots.current else { showLots = true; return }
         binFocused = false
-        guard let packet = ar.capture(bin: binName, crop: crop,
-                                      extra: ["lot": lot.code, "farm": lot.farm, "lang": AppPrefs.lang]) else {
-            errorText = tr("الكاميرا لسه بتجهز. استنى ثانية وجرّب تاني.", "The camera is still starting. Wait a second and try again.")
-            return
-        }
+        let name = binName
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         withAnimation(.easeOut(duration: 0.08)) { sentFlash = true }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
             withAnimation(.easeIn(duration: 0.2)) { sentFlash = false }
         }
-        queue.add(packet)   // saved on the phone and sent in the background; scanning goes on
+        ar.captureHighRes(bin: name, crop: crop,
+                          extra: ["lot": lot.code, "farm": lot.farm, "lang": AppPrefs.lang]) { packet in
+            guard let packet else {
+                errorText = tr("الكاميرا لسه بتجهز. استنى ثانية وجرّب تاني.", "The camera is still starting. Wait a second and try again.")
+                return
+            }
+            queue.add(packet)   // saved on the phone and sent in the background; scanning goes on
+        }
         binName = ContentView.nextName(binName)
     }
 
