@@ -6,7 +6,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.3"
+    MARKETING_VERSION: "1.5"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGNING_ALLOWED: "NO"
     CODE_SIGNING_REQUIRED: "NO"
@@ -20,7 +20,13 @@ targets:
         excludes:
           - "FruitDetector.mlpackage"
           - "FruitDetector.mlpackage/**"
+          - "QualityModel.mlpackage"
+          - "QualityModel.mlpackage/**"
       - path: BinSizer/FruitDetector.mlpackage
+        type: file
+        buildPhase: sources
+        optional: true
+      - path: BinSizer/QualityModel.mlpackage
         type: file
         buildPhase: sources
         optional: true
