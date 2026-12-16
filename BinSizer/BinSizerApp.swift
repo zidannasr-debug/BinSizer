@@ -81,6 +81,15 @@ struct ContentView: View {
 
     private var range: RangeState { RangeState(cm: ar.distanceCM) }
     @AppStorage("autoShoot") private var autoShoot = false
+    @AppStorage("liveSizeFactor") private var sizeFactor: Double = 1.0
+    @StateObject private var quality = LiveQuality()
+    @State private var calibrating = false
+
+    /// the Live Check reading of the fruit closest to the middle of the screen
+    private var middleReading: Double {
+        live.fruits.filter { $0.dmm > 0 }
+            .min { hypot($0.rect.midX - 0.5, $0.rect.midY - 0.5) < hypot($1.rect.midX - 0.5, $1.rect.midY - 0.5) }?.dmm ?? 0
+    }
     @State private var readySince: Date? = nil
     @State private var armed = true          // auto capture waits until the phone moves to the next bin
 
@@ -121,7 +130,7 @@ struct ContentView: View {
                     .animation(.easeInOut(duration: 0.25), value: guideColor)
                     .allowsHitTesting(false)
             } else {
-                LiveOverlay(fruits: live.fruits, crop: Crops.named(crop))
+                LiveOverlay(fruits: live.fruits, crop: Crops.named(crop), quality: quality)
                     .ignoresSafeArea()
             }
 
@@ -140,6 +149,9 @@ struct ContentView: View {
             visible = true
             ar.start()
             live.crop = Crops.named(crop)
+            live.sizeFactor = sizeFactor
+            let q = quality
+            live.onResult = { pixel, fruits in q.tick(pixel: pixel, fruits: fruits) }
             if host.isEmpty { showSettings = true }
         }
         .onChange(of: mode) { _, m in
@@ -152,6 +164,8 @@ struct ContentView: View {
             }
         }
         .onChange(of: crop) { _, c in live.crop = Crops.named(c) }
+        .onChange(of: sizeFactor) { _, f in live.sizeFactor = f }
+        .sheet(isPresented: $calibrating) { SizeCalibrationView(reading: middleReading, factor: $sizeFactor) }
         .onReceive(Timer.publish(every: 0.3, on: .main, in: .common).autoconnect()) { _ in autoTick() }
         .onDisappear { visible = false; ar.pause() }
         .sheet(isPresented: $showSettings) {
@@ -330,7 +344,8 @@ struct ContentView: View {
                     .foregroundStyle(.white.opacity(0.8))
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                LiveStatsPanel(fruits: live.fruits, crop: Crops.named(crop), frozen: live.frozen, fps: live.fps) {
+                LiveStatsPanel(fruits: live.fruits, crop: Crops.named(crop), frozen: live.frozen, fps: live.fps,
+                               quality: quality, sizeFactor: sizeFactor, onCalibrate: { calibrating = true }) {
                     live.frozen.toggle()
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 }

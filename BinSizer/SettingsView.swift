@@ -19,6 +19,7 @@ struct SettingsView: View {
     @Binding var host: String
     @Binding var crop: String
     var inTab: Bool = false
+    @AppStorage("liveSizeFactor") private var liveFactor: Double = 1.0
     @Environment(\.dismiss) private var dismiss
     @State private var lines: [StatusLine] = []
     @State private var testing = false
@@ -65,6 +66,18 @@ struct SettingsView: View {
                     Text(tr("العنوان بيظهر في الصفحة الرئيسية في برنامج G-sort على الكمبيوتر. لازم الموبايل والكمبيوتر يكونوا على نفس الشبكة.", "The address is shown on the Home page of G-sort on the PC. The phone and the PC must be on the same network."))
                 }
 
+                Section {
+                    Stepper(value: $liveFactor, in: 0.6...1.5, step: 0.01) {
+                        HStack {
+                            Text(tr("تصحيح حجم Live Check", "Live Check size correction"))
+                            Spacer()
+                            Text(String(format: "× %.2f", liveFactor)).monospacedDigit().foregroundStyle(.secondary)
+                        }
+                    }
+                } footer: {
+                    Text(tr("لو Live Check بيطلّع الأقطار أكبر أو أصغر من القدمة، عدّل المعامل هنا أو من زرار المسطرة جوه Live Check.",
+                            "If Live Check reads diameters larger or smaller than a caliper, adjust the factor here or with the ruler button inside Live Check."))
+                }
                 Section {
                     Picker(tr("الصنف", "Crop"), selection: $crop) {
                         ForEach(Crops.all, id: \.name) { c in Text(c.display).tag(c.name) }

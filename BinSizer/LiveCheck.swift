@@ -54,6 +54,9 @@ final class LiveDetector: ObservableObject {
     @Published private(set) var modelError: String?
 
     var crop: Crop = Crops.all[0]
+    var sizeFactor: Double = 1.0
+    /// every analysed frame with its fruits (used by the quality check)
+    var onResult: ((CVPixelBuffer, [LiveFruit]) -> Void)?
     private var request: VNCoreMLRequest?
     private let queue = DispatchQueue(label: "gsort.live", qos: .userInitiated)
     private var busy = false
@@ -88,6 +91,7 @@ final class LiveDetector: ObservableObject {
         let landW = Double(CVPixelBufferGetWidth(pixel))
         let landH = Double(CVPixelBufferGetHeight(pixel))
         let crop = self.crop
+        let factor = self.sizeFactor
         queue.async { [weak self] in
             guard let self else { return }
             let handler = VNImageRequestHandler(cvPixelBuffer: pixel, orientation: .right, options: [:])
@@ -103,14 +107,17 @@ final class LiveDetector: ObservableObject {
                 var d = 0.0
                 if let depth, let z = LiveDetector.depthAt(depth, u: Double(rect.midX), v: Double(rect.midY)) {
                     let s = sin(atan(rpx / f))
-                    d = 2.0 * z * s / max(1.0 - s, 1e-6) * 1000.0
+                    d = 2.0 * z * s / max(1.0 - s, 1e-6) * 1000.0 * factor
                     if d < crop.dmin * 0.7 || d > crop.dmax * 1.3 { continue }
                 }
                 out.append(LiveFruit(rect: rect, dmm: d))
             }
             let now = CACurrentMediaTime()
             DispatchQueue.main.async {
-                if !self.frozen { self.fruits = out }
+                if !self.frozen {
+                    self.fruits = out
+                    self.onResult?(pixel, out)
+                }
                 let dt = now - self.last
                 self.last = now
                 if dt > 0 { self.fps = self.fps * 0.8 + 0.2 / dt }
@@ -147,6 +154,7 @@ final class LiveDetector: ObservableObject {
 struct LiveOverlay: View {
     let fruits: [LiveFruit]
     let crop: Crop
+    var quality: LiveQuality? = nil
 
     var body: some View {
         GeometryReader { g in
@@ -164,6 +172,23 @@ struct LiveOverlay: View {
                         .stroke(col, lineWidth: 2.5)
                         .frame(width: 2 * r, height: 2 * r)
                         .position(x: cx, y: cy)
+                    if let v = quality?.verdict(near: CGPoint(x: fr.rect.midX, y: fr.rect.midY)) {
+                        if v.isGood {
+                            Circle().fill(Color.green).frame(width: 8, height: 8)
+                                .position(x: cx, y: cy - r + 6)
+                        } else {
+                            Text(v.name)
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 5).padding(.vertical, 2)
+                                .background(Color.red.opacity(0.85), in: Capsule())
+                                .position(x: cx, y: cy + min(r * 0.62, r - 8))
+                            Circle()
+                                .stroke(Color.red, style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
+                                .frame(width: 2 * r + 8, height: 2 * r + 8)
+                                .position(x: cx, y: cy)
+                        }
+                    }
                     if fr.dmm > 0 && r > 14 {
                         Text("\(Int(fr.dmm.rounded()))")
                             .font(.system(size: max(10, min(15, r * 0.45)), weight: .bold, design: .rounded))
@@ -187,7 +212,20 @@ struct LiveStatsPanel: View {
     let crop: Crop
     let frozen: Bool
     let fps: Double
+    var quality: LiveQuality? = nil
+    var sizeFactor: Double = 1.0
+    var onCalibrate: (() -> Void)? = nil
     let onFreeze: () -> Void
+
+    private var defectLine: String? {
+        guard let q = quality, !q.verdicts.isEmpty else { return nil }
+        let bad = q.verdicts.filter { !$0.isGood }
+        var counts: [String: Int] = [:]
+        for v in bad { counts[v.name, default: 0] += 1 }
+        let top = counts.sorted { $0.value > $1.value }.prefix(2).map { "\($0.key) \($0.value)" }.joined(separator: " · ")
+        let pct = 100.0 * Double(bad.count) / Double(q.verdicts.count)
+        return tr("معيوبة \(String(format: "%.0f", pct))%", "Defective \(String(format: "%.0f", pct))%") + (top.isEmpty ? "" : " — " + top)
+    }
 
     private var stats: (labels: [String], counts: [Int], mean: Double) {
         let ds = fruits.map { $0.dmm }.filter { $0 > 0 }
@@ -241,9 +279,26 @@ struct LiveStatsPanel: View {
                 }
             }
             .frame(height: 64)
+            if let line = defectLine {
+                Text(line)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color(red: 1.0, green: 0.55, blue: 0.5))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             HStack {
-                Text(frozen ? tr("الصورة متثبّتة", "Frozen") : tr("فحص على الآيفون نفسه", "Running on this iPhone"))
+                Text(frozen ? tr("الصورة متثبّتة", "Frozen")
+                     : (quality?.source == "pc" ? tr("العيوب من الكمبيوتر (أحدث موديل)", "Defects from the PC (newest model)")
+                        : (quality?.source == "phone" ? tr("العيوب على الآيفون نفسه", "Defects on this iPhone") : tr("فحص على الآيفون نفسه", "Running on this iPhone"))))
                 Spacer()
+                if let onCalibrate {
+                    Button(action: onCalibrate) {
+                        Label(String(format: "× %.2f", sizeFactor), systemImage: "ruler")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(Color.white.opacity(0.15), in: Capsule())
+                    }
+                    .accessibilityLabel(tr("معايرة الحجم", "Size calibration"))
+                }
                 Text(String(format: "%.0f fps", fps)).monospacedDigit()
             }
             .font(.caption2)
