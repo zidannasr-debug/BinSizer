@@ -120,7 +120,9 @@ final class LiveQuality: ObservableObject {
     }
 
     private func askPC(host: String, images: [CGImage]) -> [(String, Double)]? {
-        guard let u = API.url(host, "/api/classify") else { return nil }
+        let crop = (UserDefaults.standard.string(forKey: "crop") ?? "برتقال")
+            .addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        guard let u = API.url(host, "/api/classify?crop=" + crop + "&lang=" + AppPrefs.lang) else { return nil }   // each crop has its own model
         var req = URLRequest(url: u)
         req.httpMethod = "POST"
         req.timeoutInterval = 3
