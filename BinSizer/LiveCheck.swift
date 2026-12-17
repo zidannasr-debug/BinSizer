@@ -12,6 +12,38 @@ struct Crop {
     let sizeBounds: [Double]   // mm, class limits
     let dmin: Double
     let dmax: Double
+    /// lemons are measured across their short axis, round and flat fruit across the long one
+    var minorAxis: Bool { WeightModels.axis(name) == "minor" }
+    func grams(_ dmm: Double) -> Double { WeightModels.grams(dmm, crop: name) }
+}
+
+/// Weight from diameter for each crop: grams = k * (diameter in cm) ^ b.
+/// The values come from the PC (where they are tuned by weighing fruit); built-in ones until then.
+enum WeightModels {
+    struct Model: Codable { let k: Double; let b: Double; let axis: String? }
+    private static let key = "weightModels"
+    private static let builtIn: [String: Model] = [
+        "برتقال": Model(k: 0.87 * 0.97 * Double.pi / 6, b: 3, axis: "major"),
+        "يوسفي": Model(k: 0.83 * 0.80 * Double.pi / 6, b: 3, axis: "major"),
+        "ليمون": Model(k: 0.90 * 1.30 * Double.pi / 6, b: 3, axis: "minor"),
+    ]
+    static var saved: [String: Model] = {
+        if let d = UserDefaults.standard.data(forKey: key), let m = try? JSONDecoder().decode([String: Model].self, from: d) { return m }
+        return [:]
+    }()
+    static func model(_ crop: String) -> Model { saved[crop] ?? builtIn[crop] ?? builtIn["برتقال"]! }
+    static func axis(_ crop: String) -> String { model(crop).axis ?? (crop == "ليمون" ? "minor" : "major") }
+    static func grams(_ dmm: Double, crop: String) -> Double {
+        let m = model(crop)
+        return dmm > 0 ? m.k * pow(dmm / 10.0, m.b) : 0
+    }
+    static func refresh() async {
+        guard let m = try? await StatsAPI.get([String: Model].self, "/api/weight_models"), !m.isEmpty else { return }
+        await MainActor.run {
+            saved = m
+            if let d = try? JSONEncoder().encode(m) { UserDefaults.standard.set(d, forKey: key) }
+        }
+    }
 }
 
 enum Crops {
@@ -102,8 +134,9 @@ final class LiveDetector: ObservableObject {
                 guard let top = o.labels.first, self.allowed.contains(top.identifier), o.confidence > 0.2 else { continue }
                 let b = o.boundingBox
                 let rect = CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height)
-                // portrait width = landscape height
-                let rpx = 0.25 * (Double(b.width) * landH + Double(b.height) * landW)
+                // portrait width = landscape height; the size is the equatorial diameter of the crop
+                let wpx = Double(b.width) * landH, hpx = Double(b.height) * landW
+                let rpx = 0.5 * (crop.minorAxis ? min(wpx, hpx) : max(wpx, hpx))
                 var d = 0.0
                 if let depth, let z = LiveDetector.depthAt(depth, u: Double(rect.midX), v: Double(rect.midY)) {
                     let s = sin(atan(rpx / f))
@@ -189,6 +222,15 @@ struct LiveOverlay: View {
                                 .position(x: cx, y: cy)
                         }
                     }
+                    if fr.dmm > 0 && r > 30 {
+                        Text("\(Int(crop.grams(fr.dmm).rounded()))" + tr("جم", "g"))
+                            .font(.system(size: max(9, min(12, r * 0.3)), weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 3)
+                            .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 3))
+                            .position(x: cx, y: cy + max(12, min(18, r * 0.42)))
+                    }
                     if fr.dmm > 0 && r > 14 {
                         Text("\(Int(fr.dmm.rounded()))")
                             .font(.system(size: max(10, min(15, r * 0.45)), weight: .bold, design: .rounded))
@@ -227,6 +269,11 @@ struct LiveStatsPanel: View {
         return tr("معيوبة \(String(format: "%.0f", pct))%", "Defective \(String(format: "%.0f", pct))%") + (top.isEmpty ? "" : " — " + top)
     }
 
+    private var avgGrams: Double {
+        let gs = fruits.filter { $0.dmm > 0 }.map { crop.grams($0.dmm) }
+        return gs.isEmpty ? 0 : gs.reduce(0, +) / Double(gs.count)
+    }
+
     private var stats: (labels: [String], counts: [Int], mean: Double) {
         let ds = fruits.map { $0.dmm }.filter { $0 > 0 }
         let mean = ds.isEmpty ? 0 : ds.reduce(0, +) / Double(ds.count)
@@ -254,6 +301,12 @@ struct LiveStatsPanel: View {
                     Text(String(format: "%.1f", mean))
                         .font(.system(size: 30, weight: .semibold, design: .rounded)).monospacedDigit()
                     Text(tr("متوسط القطر (مم)", "Mean diameter (mm)")).font(.caption).foregroundStyle(.white.opacity(0.6))
+                }
+                Spacer()
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(avgGrams > 0 ? "\(Int(avgGrams.rounded()))" : "—")
+                        .font(.system(size: 30, weight: .semibold, design: .rounded)).monospacedDigit()
+                    Text(tr("متوسط الوزن (جم)", "Mean weight (g)")).font(.caption).foregroundStyle(.white.opacity(0.6))
                 }
                 Spacer()
                 Button(action: onFreeze) {
@@ -305,5 +358,6 @@ struct LiveStatsPanel: View {
             .foregroundStyle(.white.opacity(0.5))
         }
         .foregroundStyle(.white)
+        .task { await WeightModels.refresh() }
     }
 }

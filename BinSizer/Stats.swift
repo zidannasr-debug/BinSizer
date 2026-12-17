@@ -83,6 +83,7 @@ struct FruitRow: Codable, Identifiable, Hashable {
     let cx: Double?
     let cy: Double?
     let r: Double?
+    let g: Double?
     var id: Int { n }
 }
 
@@ -790,6 +791,9 @@ struct FruitLine: View {
                 HStack(spacing: 8) {
                     Text(String(format: "%.1f", f.d)).font(.subheadline.weight(.semibold)).monospacedDigit()
                     + Text(" " + tr("مم", "mm")).font(.caption).foregroundColor(.secondary)
+                    if let g = f.g, g > 0 {
+                        Text("≈ \(Int(g)) " + tr("جم", "g")).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    }
                     Text(f.color).font(.caption).foregroundStyle(.secondary)
                 }
                 if f.checked == true {
