@@ -6,7 +6,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.9"
+    MARKETING_VERSION: "2.0"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGNING_ALLOWED: "NO"
     CODE_SIGNING_REQUIRED: "NO"
@@ -34,6 +34,8 @@ targets:
       path: BinSizer/Info.plist
       properties:
         CFBundleDisplayName: "G-sort"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleDevelopmentRegion: ar
         UILaunchScreen: {}
         NSCameraUsageDescription: "التطبيق بيستخدم الكاميرا والـ LiDAR علشان يصوّر الصندوق ويقيس الحبات."
