@@ -59,7 +59,7 @@ struct CornerBrackets: Shape {
     }
 }
 
-enum AppMode: String { case bin, live }
+enum AppMode: String { case bin, live, calib }
 
 struct ContentView: View {
     @StateObject private var ar = ARManager()
@@ -84,6 +84,13 @@ struct ContentView: View {
     @AppStorage("liveSizeFactor") private var sizeFactor: Double = 1.0
     @StateObject private var quality = LiveQuality()
     @State private var calibrating = false
+    // LiDAR calibration with the blue balls
+    @StateObject private var balls = BallFinder()
+    @AppStorage("ballMM") private var ballMM: Double = 75
+    @AppStorage("calibRequest") private var calibRequest = false
+    @State private var calibResult: CalibResult? = nil
+    @State private var calibLiveRaw: Double? = nil
+    @State private var calibBusy = false
 
     /// the Live Check reading of the fruit closest to the middle of the screen
     private var middleReading: Double {
@@ -129,15 +136,18 @@ struct ContentView: View {
                     .padding(.bottom, 230)
                     .animation(.easeInOut(duration: 0.25), value: guideColor)
                     .allowsHitTesting(false)
-            } else {
+            } else if mode == .live {
                 LiveOverlay(fruits: live.fruits, crop: Crops.named(crop), quality: quality)
+                    .ignoresSafeArea()
+            } else {
+                CalibOverlay(balls: balls.balls, factor: sizeFactor)
                     .ignoresSafeArea()
             }
 
             VStack(spacing: 0) {
                 topBar
                 Spacer()
-                if mode == .bin { bottomBar } else { liveBar }
+                if mode == .bin { bottomBar } else if mode == .live { liveBar } else { calibBar }
             }
 
             if busy { busyOverlay }
@@ -158,9 +168,21 @@ struct ContentView: View {
             if m == .live {
                 let det = live
                 ar.onFrame = { frame in det.process(frame) }
+            } else if m == .calib {
+                balls.reset()
+                let bf = balls
+                ar.onFrame = { frame in bf.process(frame) }
             } else {
                 ar.onFrame = nil
                 live.frozen = false
+            }
+        }
+        .onChange(of: calibRequest) { _, v in if v { calibRequest = false; mode = .calib } }
+        .onAppear { if calibRequest { calibRequest = false; mode = .calib } }
+        .sheet(isPresented: Binding(get: { calibResult != nil }, set: { if !$0 { calibResult = nil } })) {
+            if let r = calibResult {
+                CalibResultView(result: r, liveRaw: calibLiveRaw, ballMM: ballMM, host: host, liveFactor: $sizeFactor) { calibResult = nil }
+                    .appLanguage()
             }
         }
         .onChange(of: crop) { _, c in live.crop = Crops.named(c) }
@@ -169,7 +191,7 @@ struct ContentView: View {
         .onReceive(Timer.publish(every: 0.3, on: .main, in: .common).autoconnect()) { _ in autoTick() }
         .onDisappear { visible = false; ar.pause() }
         .sheet(isPresented: $showSettings) {
-            SettingsView(host: $host, crop: $crop)
+            SettingsView(host: $host, crop: $crop, onCalibrate: { showSettings = false; mode = .calib })
                 .appLanguage()
         }
         .fullScreenCover(item: $resultBox) { box in
@@ -189,6 +211,19 @@ struct ContentView: View {
 
     private var topBar: some View {
         VStack(spacing: 10) {
+            if mode == .calib {
+                HStack {
+                    Label(tr("معايرة الـ LiDAR", "LiDAR calibration"), systemImage: "scope")
+                        .font(.headline).foregroundStyle(.white)
+                    Spacer()
+                    Button { mode = .bin } label: {
+                        Text(tr("خروج", "Exit")).font(.subheadline.weight(.semibold)).foregroundStyle(.black)
+                            .padding(.horizontal, 14).padding(.vertical, 7).background(Color.white, in: Capsule())
+                    }
+                }
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            } else {
             Picker("", selection: $mode) {
                 Text(tr("فحص صندوق", "Bin scan")).tag(AppMode.bin)
                 Text("Live Check").tag(AppMode.live)
@@ -197,6 +232,7 @@ struct ContentView: View {
             .padding(3)
             .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .colorScheme(.dark)
+            }
 
             HStack {
                 HStack(spacing: 8) {
@@ -356,6 +392,70 @@ struct ContentView: View {
         .padding(.bottom, 10)
         .frame(maxWidth: .infinity)
         .background(Color.black.opacity(0.6).ignoresSafeArea(edges: .bottom))
+    }
+
+    private var calibBar: some View {
+        VStack(spacing: 12) {
+            Text(tr("حط الكورتين الزرقا فوق الحبات في الصندوق، وصوّر من نفس الارتفاع اللي بتصوّر منه عادي. لما يظهر حواليهم دواير صفرا، استنى ثانيتين وصوّر.",
+                    "Put the two blue balls on top of the fruit in a bin and hold the phone as for a normal scan. When yellow circles show round them, wait two seconds and take the photo."))
+                .font(.footnote).foregroundStyle(.white.opacity(0.85))
+                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack {
+                Text(tr("قطر الكورة", "Ball diameter")).foregroundStyle(.white)
+                Spacer()
+                Stepper(value: $ballMM, in: 20...150, step: 0.5) {
+                    Text(verbatim: String(format: "%.1f", ballMM) + " " + tr("مم", "mm")).monospacedDigit().foregroundStyle(.white)
+                }
+                .fixedSize()
+            }
+            HStack {
+                Text(tr("Live Check شايف:", "Live Check sees:")).foregroundStyle(.white.opacity(0.7))
+                if let a = balls.average {
+                    Text(verbatim: String(format: "%.1f", a * sizeFactor) + " " + tr("مم", "mm")).monospacedDigit().foregroundStyle(.yellow).bold()
+                } else {
+                    Text(tr("بيدوّر على الكور...", "looking for the balls…")).foregroundStyle(.white.opacity(0.6))
+                }
+                Spacer()
+            }
+            .font(.subheadline)
+            Button(action: calibShoot) {
+                ZStack {
+                    Circle().stroke(Color.yellow, lineWidth: 4).frame(width: 74, height: 74)
+                    if calibBusy { ProgressView().tint(.white) } else { Circle().fill(Color.yellow).frame(width: 60, height: 60) }
+                }
+            }
+            .buttonStyle(ShutterStyle())
+            .disabled(calibBusy || !ar.supported)
+            .accessibilityLabel(tr("صوّر للمعايرة", "Take the calibration photo"))
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 10)
+        .frame(maxWidth: .infinity)
+        .background(Color.black.opacity(0.6).ignoresSafeArea(edges: .bottom))
+    }
+
+    private func calibShoot() {
+        if host.isEmpty { showSettings = true; return }
+        calibBusy = true
+        calibLiveRaw = balls.average
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        ar.captureHighRes(bin: "calibration", crop: crop, extra: ["ball_mm": ballMM, "lang": AppPrefs.lang]) { packet in
+            guard let packet else {
+                calibBusy = false
+                errorText = tr("الكاميرا لسه بتجهز. استنى ثانية وجرّب تاني.", "The camera is still starting. Wait a second and try again.")
+                return
+            }
+            let h = host
+            Task {
+                let r = await CalibAPI.measure(packet, host: h)
+                await MainActor.run {
+                    calibBusy = false
+                    calibResult = r ?? CalibResult(ok: false, message: tr("مقدرتش أوصل للكمبيوتر. اتأكد إن G-sort شغال على الكمبيوتر.", "Couldn't reach the PC. Make sure G-sort is running on it."),
+                                                   balls: nil, ball_mm: nil, current: nil, factor: nil, now_mm: nil, after_mm: nil, warning: nil)
+                }
+            }
+        }
     }
 
     private var busyOverlay: some View {

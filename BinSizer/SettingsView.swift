@@ -19,6 +19,7 @@ struct SettingsView: View {
     @Binding var host: String
     @Binding var crop: String
     var inTab: Bool = false
+    var onCalibrate: (() -> Void)? = nil
     @AppStorage("liveSizeFactor") private var liveFactor: Double = 1.0
     @Environment(\.dismiss) private var dismiss
     @State private var lines: [StatusLine] = []
@@ -66,6 +67,18 @@ struct SettingsView: View {
                     Text(tr("العنوان بيظهر في الصفحة الرئيسية في برنامج G-sort على الكمبيوتر. لازم الموبايل والكمبيوتر يكونوا على نفس الشبكة.", "The address is shown on the Home page of G-sort on the PC. The phone and the PC must be on the same network."))
                 }
 
+                Section {
+                    Button {
+                        if let onCalibrate { onCalibrate() }
+                    } label: {
+                        Label(tr("معايرة الـ LiDAR بالكور الزرقا", "Calibrate LiDAR with the blue balls"), systemImage: "scope")
+                    }
+                } header: {
+                    Text(tr("المعايرة", "Calibration"))
+                } footer: {
+                    Text(tr("بتصوّر الكورتين اللي قطرهم معروف، والبرنامج بيظبط القياس لوحده للتصوير وللـ Live Check مع بعض.",
+                            "Photograph the two balls of known size; the app corrects the sizes of bin photos and Live Check together."))
+                }
                 Section {
                     Stepper(value: $liveFactor, in: 0.6...1.5, step: 0.01) {
                         HStack {

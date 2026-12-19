@@ -106,6 +106,7 @@ struct MainTabs: View {
     @AppStorage("host") private var host: String = ""
     @AppStorage("crop") private var crop: String = "برتقال"
     @State private var tab: AppTab = .stats
+    @AppStorage("calibRequest") private var calibRequest = false
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -122,7 +123,7 @@ struct MainTabs: View {
             ReportsView()
                 .tabItem { Label(tr("التقارير", "Reports"), systemImage: "doc.text.magnifyingglass") }
                 .tag(AppTab.reports)
-            SettingsView(host: $host, crop: $crop, inTab: true)
+            SettingsView(host: $host, crop: $crop, inTab: true, onCalibrate: { calibRequest = true; tab = .scan })
                 .tabItem { Label(tr("الإعدادات", "Settings"), systemImage: "gearshape") }
                 .tag(AppTab.settings)
         }
