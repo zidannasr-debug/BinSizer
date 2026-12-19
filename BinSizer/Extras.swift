@@ -283,6 +283,7 @@ struct DefectMarks: View {
             }
         }
         .allowsHitTesting(false)
+        .environment(\.layoutDirection, .leftToRight)   // marks sit on the photo: never mirrored in Arabic
     }
 }
 
@@ -459,6 +460,7 @@ struct FruitMarks: View {
             .contentShape(Rectangle())
             .gesture(SpatialTapGesture().onEnded { v in tapped(v.location, size) })
         }
+        .environment(\.layoutDirection, .leftToRight)   // the photo is never mirrored, so its marks must not be either
     }
 
     private func tapped(_ p: CGPoint, _ size: CGSize) {

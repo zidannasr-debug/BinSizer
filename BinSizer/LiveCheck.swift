@@ -244,6 +244,7 @@ struct LiveOverlay: View {
             }
         }
         .allowsHitTesting(false)
+        .environment(\.layoutDirection, .leftToRight)
     }
 }
 
