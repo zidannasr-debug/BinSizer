@@ -50,6 +50,8 @@ final class UploadQueue: ObservableObject {
             try packet.jpeg.write(to: dir.appendingPathComponent("image.jpg"))
             if let d = packet.depth { try d.write(to: dir.appendingPathComponent("depth.bin")) }
             if let c = packet.confidence { try c.write(to: dir.appendingPathComponent("conf.bin")) }
+            if let d = packet.depths { try d.write(to: dir.appendingPathComponent("depths.bin")) }
+            if let c = packet.confs { try c.write(to: dir.appendingPathComponent("confs.bin")) }
             let m = try JSONSerialization.data(withJSONObject: meta)
             try m.write(to: dir.appendingPathComponent("meta.json"))   // last: marks the item complete
         } catch {
@@ -162,6 +164,8 @@ final class UploadQueue: ObservableObject {
         file("image", "photo.jpg", img)
         if let d = try? Data(contentsOf: dir.appendingPathComponent("depth.bin")) { file("depth", "depth.bin", d) }
         if let c = try? Data(contentsOf: dir.appendingPathComponent("conf.bin")) { file("confidence", "conf.bin", c) }
+        if let d = try? Data(contentsOf: dir.appendingPathComponent("depths.bin")) { file("depths", "depths.bin", d) }
+        if let c = try? Data(contentsOf: dir.appendingPathComponent("confs.bin")) { file("confs", "confs.bin", c) }
         text("--\(boundary)\r\nContent-Disposition: form-data; name=\"meta\"\r\n\r\n")
         body.append(meta)
         text("\r\n--\(boundary)--\r\n")

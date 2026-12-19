@@ -173,6 +173,8 @@ enum CalibAPI {
         file("image", p.jpeg)
         if let d = p.depth { file("depth", d) }
         if let c = p.confidence { file("confidence", c) }
+        if let d = p.depths { file("depths", d) }
+        if let c = p.confs { file("confs", c) }
         text("--\(boundary)\r\nContent-Disposition: form-data; name=\"meta\"\r\n\r\n")
         body.append(meta)
         text("\r\n--\(boundary)--\r\n")

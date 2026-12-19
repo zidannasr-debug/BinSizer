@@ -92,6 +92,8 @@ enum API {
         addFile("image", "photo.jpg", "image/jpeg", packet.jpeg)
         if let d = packet.depth { addFile("depth", "depth.bin", "application/octet-stream", d) }
         if let c = packet.confidence { addFile("confidence", "conf.bin", "application/octet-stream", c) }
+        if let d = packet.depths { addFile("depths", "depths.bin", "application/octet-stream", d) }
+        if let c = packet.confs { addFile("confs", "confs.bin", "application/octet-stream", c) }
         let metaData = try JSONSerialization.data(withJSONObject: packet.meta)
         text("--\(boundary)\r\n")
         text("Content-Disposition: form-data; name=\"meta\"\r\n\r\n")
