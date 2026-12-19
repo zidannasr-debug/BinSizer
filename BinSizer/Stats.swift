@@ -293,7 +293,7 @@ struct StatsView: View {
             }
             .sheet(isPresented: $choosing) {
                 LotChooser(codes: lotCodes, reports: reports, lots: lots, selected: $selected)
-                    .environment(\.layoutDirection, AppPrefs.isArabic ? .rightToLeft : .leftToRight)
+                    .appLanguage()
             }
             .sheet(item: $pdf) { f in ActivityView(items: [f.url]) }
             .refreshable { await load() }
@@ -754,7 +754,7 @@ struct BinDetailView: View {
         }
         .overlay { if saving { ProgressView().padding(20).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) } }
         .fullScreenCover(isPresented: $zoom) {
-            ZoomImageView(url: StatsAPI.binImage(id, thumb: false)) { zoom = false }
+            ZoomImageView(url: StatsAPI.photo(id), fruits: meta?.fruits, hidden: $hiddenFruits) { zoom = false }
         }
     }
 
@@ -828,6 +828,8 @@ struct FruitLine: View {
 /// Full-screen photo with pinch to zoom.
 struct ZoomImageView: View {
     let url: URL?
+    var fruits: [FruitRow]? = nil
+    var hidden: Binding<Set<Int>>? = nil
     var close: () -> Void
     @State private var scale: CGFloat = 1
     @State private var last: CGFloat = 1
@@ -839,6 +841,11 @@ struct ZoomImageView: View {
             Color.black.ignoresSafeArea()
             AsyncImage(url: url) { img in
                 img.resizable().scaledToFit()
+                    .overlay {
+                        if let fruits, let hidden {
+                            FruitMarks(fruits: fruits, hidden: hidden) {}
+                        }
+                    }
                     .scaleEffect(scale)
                     .offset(offset)
                     .gesture(

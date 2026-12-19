@@ -48,6 +48,7 @@ struct RootView: View {
             }
         }
         .environment(\.layoutDirection, lang == "ar" ? .rightToLeft : .leftToRight)
+        .environment(\.locale, Locale(identifier: lang == "ar" ? "ar" : "en"))
         .preferredColorScheme((Appearance(rawValue: appearance) ?? .system).scheme)
         .onAppear {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.7) {
@@ -132,5 +133,14 @@ struct MainTabs: View {
             queue.kick()
         }
         .onChange(of: phase) { _, p in if p == .active { queue.kick() } }
+    }
+}
+
+
+extension View {
+    /// direction and number style of the chosen app language (sheets need it set again)
+    func appLanguage() -> some View {
+        self.environment(\.layoutDirection, AppPrefs.isArabic ? .rightToLeft : .leftToRight)
+            .environment(\.locale, Locale(identifier: AppPrefs.isArabic ? "ar" : "en"))
     }
 }

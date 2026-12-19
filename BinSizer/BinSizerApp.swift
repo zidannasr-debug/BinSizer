@@ -170,15 +170,15 @@ struct ContentView: View {
         .onDisappear { visible = false; ar.pause() }
         .sheet(isPresented: $showSettings) {
             SettingsView(host: $host, crop: $crop)
-                .environment(\.layoutDirection, AppPrefs.isArabic ? .rightToLeft : .leftToRight)
+                .appLanguage()
         }
         .fullScreenCover(item: $resultBox) { box in
             ResultView(result: box.result) { resultBox = nil }
-                .environment(\.layoutDirection, AppPrefs.isArabic ? .rightToLeft : .leftToRight)
+                .appLanguage()
         }
         .sheet(isPresented: $showLots) {
             LotPickerView(store: lots, host: host)
-                .environment(\.layoutDirection, AppPrefs.isArabic ? .rightToLeft : .leftToRight)
+                .appLanguage()
         }
         .alert(tr("تعذّر التحليل", "Analysis failed"), isPresented: Binding(get: { errorText != nil }, set: { if !$0 { errorText = nil } })) {
             Button(tr("حسناً", "OK"), role: .cancel) {}
@@ -429,9 +429,12 @@ struct ContentView: View {
     }
 
     /// "صندوق 12" -> "صندوق 13"
-    static func nextName(_ s: String) -> String {
+    static func nextName(_ raw: String) -> String {
+        // "صندوق ١٢" works too: Arabic digits are read as normal ones
+        let map: [Character: Character] = ["٠": "0", "١": "1", "٢": "2", "٣": "3", "٤": "4", "٥": "5", "٦": "6", "٧": "7", "٨": "8", "٩": "9"]
+        let s = String(raw.map { map[$0] ?? $0 })
         let digits = s.reversed().prefix { $0.isASCII && $0.isNumber }
-        if digits.isEmpty { return s }
+        if digits.isEmpty { return raw }
         let numStr = String(digits.reversed())
         guard let n = Int(numStr) else { return s }
         return String(s.dropLast(numStr.count)) + String(n + 1)

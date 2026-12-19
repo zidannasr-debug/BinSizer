@@ -227,7 +227,7 @@ enum ReportPDF {
     @MainActor
     static func make(_ s: LotStats, title: String, farm: String) -> PDFFile? {
         let page = ReportPage(s: s, title: title, farm: farm)
-            .environment(\.layoutDirection, AppPrefs.isArabic ? .rightToLeft : .leftToRight)
+            .appLanguage()
         let renderer = ImageRenderer(content: page)
         renderer.proposedSize = ProposedViewSize(width: 595, height: 842)
         let safeName = title.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
@@ -490,8 +490,10 @@ private struct FruitMark: View {
     let off: Bool
     let size: CGSize
 
-    private var fs: CGFloat { max(9, min(13, size.width / 32)) }
     private func pt(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: CGFloat(x) * size.width, y: CGFloat(y) * size.height) }
+    private var rpx: CGFloat { CGFloat(f.r ?? 0) * size.width }
+    /// text size follows the fruit size, so small fruit get small labels
+    private var fs: CGFloat { max(7, min(11, rpx * 0.34)) }
 
     private var outline: Path {
         Path { p in
@@ -508,8 +510,8 @@ private struct FruitMark: View {
             let a = pt(l[0], l[1])
             let b = pt(l[2], l[3])
             let ang = atan2(b.y - a.y, b.x - a.x)
-            let tx = -sin(ang) * 4.5
-            let ty = cos(ang) * 4.5
+            let tx = -sin(ang) * 3
+            let ty = cos(ang) * 3
             p.move(to: a); p.addLine(to: b)
             p.move(to: CGPoint(x: a.x - tx, y: a.y - ty)); p.addLine(to: CGPoint(x: a.x + tx, y: a.y + ty))
             p.move(to: CGPoint(x: b.x - tx, y: b.y - ty)); p.addLine(to: CGPoint(x: b.x + tx, y: b.y + ty))
@@ -518,30 +520,27 @@ private struct FruitMark: View {
 
     var body: some View {
         let c = pt(f.cx ?? 0, f.cy ?? 0)
-        let rpx = CGFloat(f.r ?? 0) * size.width
         ZStack(alignment: .topLeading) {
             if !off {
-                outline.stroke(Color(hex: f.size_color ?? "#1f8a4c"), lineWidth: 2)
-                ruler.stroke(Color.black, style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
-                ruler.stroke(Color.white, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+                outline.stroke(Color(hex: f.size_color ?? "#1f8a4c"), lineWidth: 1.5)
+                ruler.stroke(Color.black.opacity(0.7), style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
+                ruler.stroke(Color.white, style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
                 if f.cx != nil {
-                    Text(String(format: "%.1f", f.d) + " " + tr("مم", "mm"))
-                        .font(.system(size: fs, weight: .bold)).monospacedDigit()
+                    Text(verbatim: String(format: "%.0f", f.d))
+                        .font(.system(size: fs, weight: .bold, design: .rounded))
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 4).padding(.vertical, 1)
-                        .background(Color.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 3))
+                        .shadow(color: .black.opacity(0.9), radius: 1.2)
                         .fixedSize()
-                        .position(x: c.x, y: c.y + fs * 1.1)
+                        .position(x: c.x, y: c.y + rpx * 0.32)
                 }
             }
             if f.cx != nil {
-                Text("\(f.n)")
-                    .font(.system(size: fs, weight: .bold)).monospacedDigit()
+                Text(verbatim: String(f.n))
+                    .font(.system(size: fs * 0.85, weight: .semibold, design: .rounded))
                     .foregroundStyle(.black)
-                    .frame(width: fs * 1.9, height: fs * 1.9)
-                    .background(Circle().fill(Color.white.opacity(off ? 0.55 : 1)))
-                    .overlay(Circle().stroke(Color.black.opacity(0.6), lineWidth: 0.8))
-                    .position(x: c.x, y: c.y - rpx * 0.5)
+                    .frame(width: fs * 1.6, height: fs * 1.6)
+                    .background(Circle().fill(Color.white.opacity(off ? 0.5 : 0.9)))
+                    .position(x: c.x, y: c.y - rpx * 0.45)
             }
         }
         .allowsHitTesting(false)

@@ -72,11 +72,12 @@ final class UploadQueue: ObservableObject {
         Task {
             var failures = 0
             while let item = self.items().first {
-                let ok = await UploadQueue.send(item, host: host)
-                if ok {
+                let res = await UploadQueue.send(item, host: host)
+                if res != 0 {
+                    // 1 = sent; -1 = the PC answered but refused this photo (damaged): drop it so it can't block the rest
                     try? FileManager.default.removeItem(at: item)
                     failures = 0
-                    self.lastError = nil
+                    self.lastError = res < 0 ? tr("صورة اترفضت من الكمبيوتر واتشالت", "The PC refused one photo; it was removed") : nil
                 } else {
                     failures += 1
                     self.lastError = tr("مش قادر يوصل للكمبيوتر، هيحاول تاني لوحده", "Can't reach the PC, will retry automatically")
@@ -140,13 +141,14 @@ final class UploadQueue: ObservableObject {
         }
     }
 
-    nonisolated private static func send(_ dir: URL, host: String) async -> Bool {
-        guard let u = API.url(host, "/upload"),
-              let img = try? Data(contentsOf: dir.appendingPathComponent("image.jpg")),
-              let meta = try? Data(contentsOf: dir.appendingPathComponent("meta.json")) else { return false }
+    /// 1 sent, 0 could not reach the PC (try again later), -1 the PC refused it or the files are damaged
+    nonisolated private static func send(_ dir: URL, host: String) async -> Int {
+        guard let u = API.url(host, "/upload") else { return 0 }
+        guard let img = try? Data(contentsOf: dir.appendingPathComponent("image.jpg")),
+              let meta = try? Data(contentsOf: dir.appendingPathComponent("meta.json")) else { return -1 }
         var req = URLRequest(url: u)
         req.httpMethod = "POST"
-        req.timeoutInterval = 60
+        req.timeoutInterval = 120   // full-resolution photos are several MB
         let boundary = "GSort-" + UUID().uuidString
         req.setValue("multipart/form-data; boundary=" + boundary, forHTTPHeaderField: "Content-Type")
         var body = Data()
@@ -165,11 +167,12 @@ final class UploadQueue: ObservableObject {
         text("\r\n--\(boundary)--\r\n")
         do {
             let (data, resp) = try await URLSession.shared.upload(for: req, from: body)
-            guard (resp as? HTTPURLResponse)?.statusCode == 200,
-                  let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
-            return (j["ok"] as? Bool) == true
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if code >= 500 || code == 0 { return 0 }          // PC busy or broken: keep it and retry
+            guard code == 200, let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return -1 }
+            return (j["ok"] as? Bool) == true ? 1 : -1
         } catch {
-            return false
+            return 0
         }
     }
 }
