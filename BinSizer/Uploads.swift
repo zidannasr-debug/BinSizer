@@ -148,7 +148,7 @@ final class UploadQueue: ObservableObject {
               let meta = try? Data(contentsOf: dir.appendingPathComponent("meta.json")) else { return -1 }
         var req = URLRequest(url: u)
         req.httpMethod = "POST"
-        req.timeoutInterval = 120   // full-resolution photos are several MB
+        req.timeoutInterval = 3600  // full-resolution photos are several MB: give slow Wi-Fi up to an hour
         let boundary = "GSort-" + UUID().uuidString
         req.setValue("multipart/form-data; boundary=" + boundary, forHTTPHeaderField: "Content-Type")
         var body = Data()

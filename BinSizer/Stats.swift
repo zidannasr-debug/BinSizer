@@ -87,7 +87,14 @@ struct FruitRow: Codable, Identifiable, Hashable {
     let poly: [[Double]]?
     let line: [Double]?
     let size_color: String?
+    let shapes: [DefectShape]?
     var id: Int { n }
+}
+
+struct DefectShape: Codable, Hashable {
+    let name: String
+    let color: String
+    let poly: [[Double]]
 }
 
 struct BinMeta: Codable {
@@ -674,6 +681,7 @@ struct BinDetailView: View {
     @State private var fixing: FruitRow? = nil
     @State private var hiddenDefects: Set<String> = []
     @State private var hiddenFruits: Set<Int> = []
+    @State private var hideSizes = false
     @State private var hideAllMarks = false
     @State private var classes: [QualityClass] = []
     @State private var saving = false
@@ -686,7 +694,7 @@ struct BinDetailView: View {
                         .overlay { if let m = meta { DefectMarks(fruits: m.fruits, colors: m.defect_colors ?? [:], hidden: hiddenDefects, hideAll: hideAllMarks) } }
                         .overlay {
                             if let m = meta {
-                                FruitMarks(fruits: m.fruits, hidden: $hiddenFruits) { zoom = true }
+                                FruitMarks(fruits: m.fruits, hidden: $hiddenFruits, sizesOff: hideSizes) { zoom = true }
                             }
                         }
                 } placeholder: {
@@ -698,6 +706,22 @@ struct BinDetailView: View {
                         .font(.footnote.weight(.semibold)).foregroundStyle(.white)
                         .padding(8).background(.black.opacity(0.45), in: Circle()).padding(10)
                         .allowsHitTesting(false)
+                }
+                if meta != nil {
+                    HStack {
+                        Button {
+                            hideSizes.toggle()
+                        } label: {
+                            Label(hideSizes ? tr("أظهر المقاسات", "Show sizes") : tr("إخفاء المقاسات", "Hide sizes"),
+                                  systemImage: hideSizes ? "ruler" : "eye.slash")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .background(Color(.secondarySystemGroupedBackground), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        Spacer()
+                        Text(tr("دوس على الحباية تخفيها", "Tap a fruit to hide it")).font(.caption2).foregroundStyle(.secondary)
+                    }
                 }
                 if let m = meta {
                     DefectLegend(fruits: m.fruits, colors: m.defect_colors ?? [:], hidden: $hiddenDefects, hideAll: $hideAllMarks)
@@ -754,7 +778,7 @@ struct BinDetailView: View {
         }
         .overlay { if saving { ProgressView().padding(20).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) } }
         .fullScreenCover(isPresented: $zoom) {
-            ZoomImageView(url: StatsAPI.photo(id), fruits: meta?.fruits, hidden: $hiddenFruits) { zoom = false }
+            ZoomImageView(url: StatsAPI.photo(id), fruits: meta?.fruits, hidden: $hiddenFruits, sizesOff: hideSizes) { zoom = false }
         }
     }
 
@@ -830,6 +854,7 @@ struct ZoomImageView: View {
     let url: URL?
     var fruits: [FruitRow]? = nil
     var hidden: Binding<Set<Int>>? = nil
+    var sizesOff = false
     var close: () -> Void
     @State private var scale: CGFloat = 1
     @State private var last: CGFloat = 1
@@ -843,7 +868,7 @@ struct ZoomImageView: View {
                 img.resizable().scaledToFit()
                     .overlay {
                         if let fruits, let hidden {
-                            FruitMarks(fruits: fruits, hidden: hidden) {}
+                            FruitMarks(fruits: fruits, hidden: hidden, sizesOff: sizesOff) {}
                         }
                     }
                     .scaleEffect(scale)

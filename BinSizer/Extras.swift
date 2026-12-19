@@ -272,18 +272,53 @@ struct DefectMarks: View {
         GeometryReader { g in
             if !hideAll {
                 ForEach(fruits) { f in
-                    if let cx = f.cx, let cy = f.cy, let r = f.r, let d = f.defects.first(where: { !hidden.contains($0) }) {
-                        let rr = r * g.size.width
-                        Circle()
-                            .stroke(defectColor(d, colors), lineWidth: 3)
-                            .frame(width: 2 * rr + 6, height: 2 * rr + 6)
-                            .position(x: cx * g.size.width, y: cy * g.size.height)
-                    }
+                    DefectMark(f: f, colors: colors, hidden: hidden, size: g.size)
                 }
             }
         }
         .allowsHitTesting(false)
         .environment(\.layoutDirection, .leftToRight)   // marks sit on the photo: never mirrored in Arabic
+    }
+}
+
+/// Only the defective part: its own outline when known; otherwise a small tag on the fruit.
+private struct DefectMark: View {
+    let f: FruitRow
+    let colors: [String: String]
+    let hidden: Set<String>
+    let size: CGSize
+
+    private func path(_ pl: [[Double]]) -> Path {
+        Path { p in
+            guard pl.count >= 3, pl[0].count >= 2 else { return }
+            p.move(to: CGPoint(x: CGFloat(pl[0][0]) * size.width, y: CGFloat(pl[0][1]) * size.height))
+            for q in pl.dropFirst() where q.count >= 2 {
+                p.addLine(to: CGPoint(x: CGFloat(q[0]) * size.width, y: CGFloat(q[1]) * size.height))
+            }
+            p.closeSubpath()
+        }
+    }
+
+    var body: some View {
+        let shapes = (f.shapes ?? []).filter { !hidden.contains($0.name) }
+        let untold = (f.shapes ?? []).isEmpty ? f.defects.filter { !hidden.contains($0) } : []
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(shapes.enumerated()), id: \.offset) { pair in
+                let c = Color(hex: pair.element.color)
+                path(pair.element.poly).fill(c.opacity(0.3))
+                path(pair.element.poly).stroke(c, lineWidth: 1.6)
+            }
+            if let first = untold.first, let cx = f.cx, let cy = f.cy, let r = f.r {
+                // the defect is known but not where it is: a small tag instead of a ring round the whole fruit
+                Text(verbatim: untold.count > 1 ? first + " +" + String(untold.count - 1) : first)
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 3).padding(.vertical, 1)
+                    .background(defectColor(first, colors).opacity(0.9), in: Capsule())
+                    .fixedSize()
+                    .position(x: CGFloat(cx) * size.width, y: CGFloat(cy) * size.height + CGFloat(r) * size.width * 0.72)
+            }
+        }
     }
 }
 
@@ -446,6 +481,7 @@ struct SizeTableView: View {
 struct FruitMarks: View {
     let fruits: [FruitRow]
     @Binding var hidden: Set<Int>
+    var sizesOff: Bool = false
     let onTapEmpty: () -> Void
 
     var body: some View {
@@ -453,7 +489,7 @@ struct FruitMarks: View {
             let size = g.size
             ZStack(alignment: .topLeading) {
                 ForEach(fruits) { f in
-                    FruitMark(f: f, off: hidden.contains(f.n), size: size)
+                    FruitMark(f: f, off: hidden.contains(f.n), sizesOff: sizesOff, size: size)
                 }
             }
             .frame(width: size.width, height: size.height)
@@ -488,6 +524,7 @@ struct FruitMarks: View {
 private struct FruitMark: View {
     let f: FruitRow
     let off: Bool
+    var sizesOff: Bool = false
     let size: CGSize
 
     private func pt(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: CGFloat(x) * size.width, y: CGFloat(y) * size.height) }
@@ -523,6 +560,8 @@ private struct FruitMark: View {
         ZStack(alignment: .topLeading) {
             if !off {
                 outline.stroke(Color(hex: f.size_color ?? "#1f8a4c"), lineWidth: 1.5)
+            }
+            if !off && !sizesOff {
                 ruler.stroke(Color.black.opacity(0.7), style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
                 ruler.stroke(Color.white, style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
                 if f.cx != nil {
