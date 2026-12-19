@@ -84,6 +84,9 @@ struct FruitRow: Codable, Identifiable, Hashable {
     let cy: Double?
     let r: Double?
     let g: Double?
+    let poly: [[Double]]?
+    let line: [Double]?
+    let size_color: String?
     var id: Int { n }
 }
 
@@ -119,6 +122,9 @@ enum StatsAPI {
         let (data, _) = try await URLSession.shared.data(for: req)
         return try JSONDecoder().decode(T.self, from: data)
     }
+
+    /// the photo with nothing drawn on it (the app draws outlines and sizes itself)
+    static func photo(_ id: String) -> URL? { url("/api/photo/" + id) }
 
     static func binImage(_ id: String, thumb: Bool) -> URL? {
         url("/api/bin_image/" + id, thumb ? ["thumb": "1"] : [:])
@@ -667,6 +673,7 @@ struct BinDetailView: View {
     @State private var zoom = false
     @State private var fixing: FruitRow? = nil
     @State private var hiddenDefects: Set<String> = []
+    @State private var hiddenFruits: Set<Int> = []
     @State private var hideAllMarks = false
     @State private var classes: [QualityClass] = []
     @State private var saving = false
@@ -674,14 +681,18 @@ struct BinDetailView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 14) {
-                AsyncImage(url: StatsAPI.binImage(id, thumb: false)) { img in
+                AsyncImage(url: StatsAPI.photo(id)) { img in
                     img.resizable().scaledToFit()
                         .overlay { if let m = meta { DefectMarks(fruits: m.fruits, colors: m.defect_colors ?? [:], hidden: hiddenDefects, hideAll: hideAllMarks) } }
+                        .overlay {
+                            if let m = meta {
+                                FruitMarks(fruits: m.fruits, hidden: $hiddenFruits) { zoom = true }
+                            }
+                        }
                 } placeholder: {
                     Color(.tertiarySystemFill).aspectRatio(0.75, contentMode: .fit).overlay(ProgressView())
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .onTapGesture { zoom = true }
                 .overlay(alignment: .bottomTrailing) {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
                         .font(.footnote.weight(.semibold)).foregroundStyle(.white)

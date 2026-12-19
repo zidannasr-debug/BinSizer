@@ -439,3 +439,109 @@ struct SizeTableView: View {
         if ok { await load() }
     }
 }
+
+// MARK: - Fruit outlines and the measured diameter on a bin photo (tap a fruit to hide / show its marks)
+
+struct FruitMarks: View {
+    let fruits: [FruitRow]
+    @Binding var hidden: Set<Int>
+    let onTapEmpty: () -> Void
+
+    var body: some View {
+        GeometryReader { g in
+            let size = g.size
+            ZStack(alignment: .topLeading) {
+                ForEach(fruits) { f in
+                    FruitMark(f: f, off: hidden.contains(f.n), size: size)
+                }
+            }
+            .frame(width: size.width, height: size.height)
+            .contentShape(Rectangle())
+            .gesture(SpatialTapGesture().onEnded { v in tapped(v.location, size) })
+        }
+    }
+
+    private func tapped(_ p: CGPoint, _ size: CGSize) {
+        var best: Int? = nil
+        var bestD = CGFloat.greatestFiniteMagnitude
+        for f in fruits {
+            guard let cx = f.cx, let cy = f.cy, let r = f.r else { continue }
+            let dx = p.x - CGFloat(cx) * size.width
+            let dy = p.y - CGFloat(cy) * size.height
+            let dd = (dx * dx + dy * dy).squareRoot()
+            if dd <= CGFloat(r) * size.width && dd < bestD {
+                best = f.n
+                bestD = dd
+            }
+        }
+        if let n = best {
+            if hidden.contains(n) { hidden.remove(n) } else { hidden.insert(n) }
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        } else {
+            onTapEmpty()
+        }
+    }
+}
+
+private struct FruitMark: View {
+    let f: FruitRow
+    let off: Bool
+    let size: CGSize
+
+    private var fs: CGFloat { max(9, min(13, size.width / 32)) }
+    private func pt(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: CGFloat(x) * size.width, y: CGFloat(y) * size.height) }
+
+    private var outline: Path {
+        Path { p in
+            guard let pl = f.poly, pl.count >= 3 else { return }
+            p.move(to: pt(pl[0][0], pl[0][1]))
+            for q in pl.dropFirst() where q.count >= 2 { p.addLine(to: pt(q[0], q[1])) }
+            p.closeSubpath()
+        }
+    }
+
+    private var ruler: Path {
+        Path { p in
+            guard let l = f.line, l.count == 4 else { return }
+            let a = pt(l[0], l[1])
+            let b = pt(l[2], l[3])
+            let ang = atan2(b.y - a.y, b.x - a.x)
+            let tx = -sin(ang) * 4.5
+            let ty = cos(ang) * 4.5
+            p.move(to: a); p.addLine(to: b)
+            p.move(to: CGPoint(x: a.x - tx, y: a.y - ty)); p.addLine(to: CGPoint(x: a.x + tx, y: a.y + ty))
+            p.move(to: CGPoint(x: b.x - tx, y: b.y - ty)); p.addLine(to: CGPoint(x: b.x + tx, y: b.y + ty))
+        }
+    }
+
+    var body: some View {
+        let c = pt(f.cx ?? 0, f.cy ?? 0)
+        let rpx = CGFloat(f.r ?? 0) * size.width
+        ZStack(alignment: .topLeading) {
+            if !off {
+                outline.stroke(Color(hex: f.size_color ?? "#1f8a4c"), lineWidth: 2)
+                ruler.stroke(Color.black, style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+                ruler.stroke(Color.white, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+                if f.cx != nil {
+                    Text(String(format: "%.1f", f.d) + " " + tr("مم", "mm"))
+                        .font(.system(size: fs, weight: .bold)).monospacedDigit()
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 4).padding(.vertical, 1)
+                        .background(Color.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 3))
+                        .fixedSize()
+                        .position(x: c.x, y: c.y + fs * 1.1)
+                }
+            }
+            if f.cx != nil {
+                Text("\(f.n)")
+                    .font(.system(size: fs, weight: .bold)).monospacedDigit()
+                    .foregroundStyle(.black)
+                    .frame(width: fs * 1.9, height: fs * 1.9)
+                    .background(Circle().fill(Color.white.opacity(off ? 0.55 : 1)))
+                    .overlay(Circle().stroke(Color.black.opacity(0.6), lineWidth: 0.8))
+                    .position(x: c.x, y: c.y - rpx * 0.5)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
