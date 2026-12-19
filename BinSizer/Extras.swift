@@ -176,6 +176,9 @@ struct ReportPage: View {
 
             section(tr("نسب الأحجام (مم)", "Size distribution (mm)")) { HBarChart(items: s.sizes, tones: sizeTones, labelWidth: 110) }
             section(tr("نسب العيوب", "Defects")) { HBarChart(items: s.defects.filter { $0.n > 0 || s.defects.count <= 6 }, tint: defectRed, labelWidth: 110) }
+            if let g = s.grades, s.measured > 0 {
+                section(tr("درجات الجودة", "Quality grades")) { HBarChart(items: g, tones: gradeTones, labelWidth: 110) }
+            }
             if let p = s.packout {
                 section(tr("الإنتاج المتوقع", "Expected pack-out")) {
                     VStack(alignment: .leading, spacing: 6) {
@@ -482,6 +485,7 @@ struct FruitMarks: View {
     let fruits: [FruitRow]
     @Binding var hidden: Set<Int>
     var sizesOff: Bool = false
+    var interactive: Bool = true
     let onTapEmpty: () -> Void
 
     var body: some View {
@@ -495,6 +499,7 @@ struct FruitMarks: View {
             .frame(width: size.width, height: size.height)
             .contentShape(Rectangle())
             .gesture(SpatialTapGesture().onEnded { v in tapped(v.location, size) })
+            .allowsHitTesting(interactive)
         }
         .environment(\.layoutDirection, .leftToRight)   // the photo is never mirrored, so its marks must not be either
     }
@@ -585,3 +590,8 @@ private struct FruitMark: View {
         .allowsHitTesting(false)
     }
 }
+
+
+/// Extra, Class I, Class II, rejected
+let gradeTones: [Color] = [Color(red: 0.12, green: 0.54, blue: 0.30), Color(red: 0.35, green: 0.64, blue: 0.41),
+                           Color(red: 0.88, green: 0.65, blue: 0.15), Color(red: 0.75, green: 0.22, blue: 0.17)]

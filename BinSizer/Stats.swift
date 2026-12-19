@@ -49,6 +49,7 @@ struct LotStats: Codable {
     let colors: [NamedPct]
     let defects: [NamedPct]
     let clean_pct: Double
+    let grades: [NamedPct]?
     let crop: String
     let first: String
     let last: String
@@ -210,6 +211,11 @@ struct LotSummaryContent: View {
             }
             Card(title: tr("نسب العيوب", "Defects"), trailing: tr("من الحبات المقاسة", "of measured fruits")) {
                 if s.measured == 0 { emptyLine } else { HBarChart(items: s.defects, tint: defectRed) }
+            }
+            if let g = s.grades, s.measured > 0 {
+                Card(title: tr("درجات الجودة", "Quality grades"), trailing: tr("حسب مقاس العيوب", "by defect size")) {
+                    HBarChart(items: g, tones: gradeTones)
+                }
             }
             if let p = s.packout { PackoutCard(p: p) }
             if !s.colors.isEmpty {
@@ -682,6 +688,7 @@ struct BinDetailView: View {
     @State private var hiddenDefects: Set<String> = []
     @State private var hiddenFruits: Set<Int> = []
     @State private var hideSizes = false
+    @State private var corrError: String? = nil
     @State private var hideAllMarks = false
     @State private var classes: [QualityClass] = []
     @State private var saving = false
@@ -777,6 +784,9 @@ struct BinDetailView: View {
             Button(tr("إلغاء", "Cancel"), role: .cancel) {}
         }
         .overlay { if saving { ProgressView().padding(20).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) } }
+        .alert(tr("مقدرتش أحفظ", "Not saved"), isPresented: Binding(get: { corrError != nil }, set: { if !$0 { corrError = nil } })) {
+            Button(tr("حسناً", "OK"), role: .cancel) {}
+        } message: { Text(corrError ?? "") }
         .fullScreenCover(isPresented: $zoom) {
             ZoomImageView(url: StatsAPI.photo(id), fruits: meta?.fruits, hidden: $hiddenFruits, sizesOff: hideSizes) { zoom = false }
         }
@@ -789,9 +799,18 @@ struct BinDetailView: View {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: ["n": n, "label": label])
-        _ = try? await URLSession.shared.data(for: req)
+        req.timeoutInterval = 15
+        let code = ((try? await URLSession.shared.data(for: req))?.1 as? HTTPURLResponse)?.statusCode ?? 0
         await load()
-        await MainActor.run { saving = false; fixing = nil }
+        await MainActor.run {
+            saving = false
+            fixing = nil
+            if label == "not_fruit" { hiddenFruits.removeAll() }   // the numbers after it moved up by one
+            if code != 200 {
+                corrError = tr("التصحيح ما اتحفظش. اتأكد إن الموبايل متوصل بالكمبيوتر وجرّب تاني.",
+                               "The correction was not saved. Check the phone is connected to the PC and try again.")
+            }
+        }
     }
 
     private func load() async {
@@ -868,7 +887,7 @@ struct ZoomImageView: View {
                 img.resizable().scaledToFit()
                     .overlay {
                         if let fruits, let hidden {
-                            FruitMarks(fruits: fruits, hidden: hidden, sizesOff: sizesOff) {}
+                            FruitMarks(fruits: fruits, hidden: hidden, sizesOff: sizesOff, interactive: false) {}
                         }
                     }
                     .scaleEffect(scale)
