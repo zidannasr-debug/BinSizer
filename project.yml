@@ -6,7 +6,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "2.5"
+    MARKETING_VERSION: "3.0"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGNING_ALLOWED: "NO"
     CODE_SIGNING_REQUIRED: "NO"
@@ -54,3 +54,45 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.gelila.binsizer
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1"
+
+  BinSizerTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: BinSizerTests
+    dependencies:
+      - target: BinSizer
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.gelila.binsizer.tests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/BinSizer.app/BinSizer"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+  BinSizerUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: BinSizerUITests
+    dependencies:
+      - target: BinSizer
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.gelila.binsizer.uitests
+        TEST_TARGET_NAME: BinSizer
+
+schemes:
+  BinSizer:
+    build:
+      targets:
+        BinSizer: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      gatherCoverageData: false
+      targets:
+        - BinSizerTests
+        - BinSizerUITests
+    archive:
+      config: Release
