@@ -101,17 +101,43 @@ jobs:
           curl -sL https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip -o /tmp/xcodegen.zip
           unzip -q /tmp/xcodegen.zip -d /tmp
 
+      # same on-device models as the build job (from its cache); without them the project leaves them out
+      - name: Restore Live Check model
+        uses: actions/cache/restore@v4
+        with:
+          path: BinSizer/FruitDetector.mlpackage
+          key: fruitdetector-yolo11s-640-v1
+
+      - name: Restore quality model
+        uses: actions/cache/restore@v4
+        with:
+          path: BinSizer/QualityModel.mlpackage
+          key: quality-${{ hashFiles('models/quality.pt.part*') }}-v1
+
       - name: Generate Xcode project
-        run: /tmp/xcodegen/bin/xcodegen generate
+        run: |
+          python3 - <<'PY'
+          import os, re
+          s = open('project.yml').read()
+          for m in ('FruitDetector', 'QualityModel'):
+              if not os.path.isdir(f'BinSizer/{m}.mlpackage'):
+                  print('not in cache, left out of the test build:', m)
+                  s = re.sub(r"      - path: BinSizer/%s\.mlpackage\n(        .*\n)+" % m, "", s)
+          open('project.yml', 'w').write(s)
+          PY
+          /tmp/xcodegen/bin/xcodegen generate
 
       - name: Pick simulators
         id: sim
         run: |
           xcrun simctl list devices available -j > /tmp/sims.json
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import json
+          import json, os
           d = json.load(open('/tmp/sims.json'))['devices']
-          ios = [x for r, v in sorted(d.items(), reverse=True) if 'iOS' in r for x in v]
+          sdk = os.popen('xcrun --sdk iphonesimulator --show-sdk-version').read().strip().split('.')[0]
+          # simulators of the same iOS as this Xcode's SDK (a newer iOS may not run this Xcode's tests)
+          ios = [x for r, v in sorted(d.items(), reverse=True) if f'iOS-{sdk}-' in r for x in v] or \
+                [x for r, v in sorted(d.items(), reverse=True) if 'iOS' in r for x in v]
           def pick(*names):
               for n in names:
                   for x in ios:
