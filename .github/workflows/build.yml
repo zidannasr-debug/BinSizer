@@ -6,6 +6,10 @@ on:
   schedule:
     - cron: "17 0 * * *"   # every night 02:17 Cairo, when GitHub's Macs are free
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: macos-15-intel
@@ -84,3 +88,82 @@ jobs:
         with:
           name: BinSizer-ipa
           path: BinSizer.ipa
+
+  # Unit tests + UI tests on the iPhone simulator, list of compiler warnings, and screenshots of every tab
+  test:
+    runs-on: macos-15
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: |
+          curl -sL https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip -o /tmp/xcodegen.zip
+          unzip -q /tmp/xcodegen.zip -d /tmp
+
+      - name: Generate Xcode project
+        run: /tmp/xcodegen/bin/xcodegen generate
+
+      - name: Pick simulators
+        id: sim
+        run: |
+          xcrun simctl list devices available -j > /tmp/sims.json
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          d = json.load(open('/tmp/sims.json'))['devices']
+          ios = [x for r, v in sorted(d.items(), reverse=True) if 'iOS' in r for x in v]
+          def pick(*names):
+              for n in names:
+                  for x in ios:
+                      if x['name'] == n: return x['udid']
+              return next(x['udid'] for x in ios if x['name'].startswith('iPhone'))
+          print('main=' + pick('iPhone 16', 'iPhone 16 Pro', 'iPhone 15'))
+          print('small=' + pick('iPhone SE (3rd generation)', 'iPhone 16e', 'iPhone 13 mini'))
+          print('large=' + pick('iPhone 16 Pro Max', 'iPhone 16 Plus', 'iPhone 15 Pro Max'))
+          PY
+          cat "$GITHUB_OUTPUT"
+
+      - name: Build for testing
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -project BinSizer.xcodeproj -scheme BinSizer -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath dd CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log | tail -n 60
+          grep -E "\.swift:[0-9]+:[0-9]+: warning" build.log | sed 's#.*/BinSizer#BinSizer#' | sort -u > warnings.txt || true
+          echo "Swift warnings: $(wc -l < warnings.txt)"; cat warnings.txt
+
+      - name: Tests on iPhone (unit + UI)
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building -project BinSizer.xcodeproj -scheme BinSizer -derivedDataPath dd \
+            -destination "id=${{ steps.sim.outputs.main }}" -resultBundlePath main.xcresult 2>&1 | tail -n 120
+
+      - name: UI tests on a small and a large iPhone
+        if: always()
+        run: |
+          set -o pipefail
+          for dev in small large; do
+            if [ "$dev" = small ]; then id="${{ steps.sim.outputs.small }}"; else id="${{ steps.sim.outputs.large }}"; fi
+            xcodebuild test-without-building -project BinSizer.xcodeproj -scheme BinSizer -derivedDataPath dd \
+              -destination "id=$id" -only-testing:BinSizerUITests/FlowTests/testEnglishLightNoPC \
+              -only-testing:BinSizerUITests/FlowTests/testArabicDarkNoPC -resultBundlePath $dev.xcresult 2>&1 | tail -n 40
+          done
+
+      - name: Results and screenshots
+        if: always()
+        run: |
+          mkdir -p out
+          cp warnings.txt out/ || true
+          for r in main small large; do
+            [ -d $r.xcresult ] || continue
+            xcrun xcresulttool get test-results summary --path $r.xcresult --compact > out/$r-summary.json || true
+            xcrun xcresulttool get test-results tests --path $r.xcresult --compact > out/$r-tests.json || true
+            mkdir -p out/shots-$r
+            xcrun xcresulttool export attachments --path $r.xcresult --output-path out/shots-$r || true
+            echo "== $r"; head -c 1500 out/$r-summary.json; echo
+          done
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results
+          path: out
