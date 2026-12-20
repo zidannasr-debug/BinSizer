@@ -60,8 +60,9 @@ struct ResultView: View {
                         .font(.headline)
                         .frame(maxWidth: .infinity, minHeight: 52)
                         .foregroundStyle(.white)
-                        .background(brandGreen, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background(DS.greenSolid, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
+                .buttonStyle(PressableStyle(scale: 0.98))
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
                 .padding(.bottom, 4)
@@ -107,7 +108,7 @@ struct ResultView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
         }
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .cardStyle()
     }
 
     private var lotLine: String {
@@ -133,18 +134,20 @@ struct Card<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            HStack(alignment: .firstTextBaseline) {
                 Text(title).font(.headline)
                 Spacer()
                 if let t = trailing {
-                    Text(t).font(.caption).foregroundStyle(.secondary)
+                    Text(t).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
                 }
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
             content
         }
-        .padding(14)
+        .padding(DS.pad)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .cardStyle()
     }
 }
 
@@ -157,13 +160,18 @@ struct BigStat: View {
         VStack(spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(value)
-                    .font(.system(size: 34, weight: .semibold, design: .rounded))
+                    .font(.system(.largeTitle, design: .rounded).weight(.semibold))
                     .monospacedDigit()
-                Text(unit).font(.subheadline).foregroundStyle(.secondary)
+                    .contentTransition(.numericText())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                if !unit.isEmpty { Text(unit).font(.subheadline).foregroundStyle(.secondary) }
             }
-            Text(label).font(.caption).foregroundStyle(.secondary)
+            Text(label).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
+        .motion(value: value)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -175,12 +183,17 @@ struct SmallStat: View {
     var body: some View {
         VStack(spacing: 3) {
             Text(value)
-                .font(.subheadline.weight(.semibold))
+                .font(.system(.subheadline, design: .rounded).weight(.semibold))
                 .monospacedDigit()
-                .foregroundStyle(highlight ? Color(red: 0.80, green: 0.30, blue: 0.20) : .primary)
-            Text(label).font(.caption2).foregroundStyle(.secondary)
+                .contentTransition(.numericText())
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .foregroundStyle(highlight ? DS.danger : .primary)
+            Text(label).font(.caption2).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
+        .motion(value: value)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -202,7 +215,7 @@ struct SizeBars: View {
                         ZStack(alignment: .leading) {
                             RoundedRectangle(cornerRadius: 3).fill(Color(.tertiarySystemFill))
                             RoundedRectangle(cornerRadius: 3)
-                                .fill(it.n == mx ? brandGreen : brandGreen.opacity(0.55))
+                                .fill(it.n == mx ? DS.green : DS.green.opacity(0.55))
                                 .frame(width: g.size.width * CGFloat(it.n) / CGFloat(mx))
                         }
                     }
@@ -281,7 +294,7 @@ struct DefectList: View {
                     Text("\(it.n)")
                         .font(.subheadline.weight(.semibold))
                         .monospacedDigit()
-                        .foregroundStyle(it.n > 0 ? Color(red: 0.80, green: 0.30, blue: 0.20) : .secondary)
+                        .foregroundStyle(it.n > 0 ? DS.danger : .secondary)
                 }
                 .padding(.vertical, 9)
                 if i < items.count - 1 { Divider() }

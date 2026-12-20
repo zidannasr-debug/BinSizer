@@ -84,7 +84,10 @@ final class LiveQuality: ObservableObject {
                 self.finish(v, "pc")
                 return
             }
-            if tryPC { self.pcFailedAt = CACurrentMediaTime() }
+            if tryPC {
+                let t = CACurrentMediaTime()
+                DispatchQueue.main.async { self.pcFailedAt = t }   // only the main thread touches the timing state
+            }
             self.finish(self.askPhone(crops), self.request == nil ? nil : "phone")
         }
     }

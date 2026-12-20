@@ -204,6 +204,7 @@ struct CalibResultView: View {
     var close: () -> Void
     @State private var saving = false
     @State private var done: String? = nil
+    @State private var applied = false
 
     private var newLive: Double? {
         guard let r = liveRaw, r > 0 else { return nil }
@@ -255,8 +256,12 @@ struct CalibResultView: View {
                         } label: {
                             if saving { ProgressView() } else { Text(tr("طبّق المعايرة", "Apply calibration")).bold() }
                         }
-                        .disabled(saving || done != nil)
-                        if let done { Text(done).foregroundStyle(goodGreen) }
+                        .disabled(saving || applied)     // a failed try can be tried again
+                        if let done {
+                            Label(done, systemImage: applied ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                .foregroundStyle(applied ? DS.success : DS.warning)
+                                .transition(.opacity)
+                        }
                     } footer: {
                         Text(tr("المعامل الجديد بيتطبّق على الصور الجديدة. الصناديق القديمة تقدر تعدّلها من صفحة المعايرة في الداشبورد.",
                                 "The new factor applies to new photos. Old bins can be updated from the Calibration page of the dashboard."))
@@ -290,6 +295,10 @@ struct CalibResultView: View {
         let ok = await CalibAPI.apply(f, host: host)
         if ok, let nl = newLive { liveFactor = nl }
         saving = false
-        done = ok ? tr("✓ اتطبّقت المعايرة", "✓ Calibration applied") : tr("مقدرتش أوصل للكمبيوتر، جرّب تاني", "Couldn't reach the PC, try again")
+        if ok { Haptics.success() } else { Haptics.error() }
+        animate {
+            applied = ok
+            done = ok ? tr("اتطبّقت المعايرة", "Calibration applied") : tr("مقدرتش أوصل للكمبيوتر، جرّب تاني", "Couldn't reach the PC, try again")
+        }
     }
 }

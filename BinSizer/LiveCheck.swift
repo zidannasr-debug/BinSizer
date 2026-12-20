@@ -22,15 +22,21 @@ struct Crop {
 enum WeightModels {
     struct Model: Codable { let k: Double; let b: Double; let axis: String? }
     private static let key = "weightModels"
+    /// read from the Live Check thread and written from the main thread: guarded by a lock
+    private static let lock = NSLock()
     private static let builtIn: [String: Model] = [
         "برتقال": Model(k: 0.87 * 0.97 * Double.pi / 6, b: 3, axis: "major"),
         "يوسفي": Model(k: 0.83 * 0.80 * Double.pi / 6, b: 3, axis: "major"),
         "ليمون": Model(k: 0.90 * 1.30 * Double.pi / 6, b: 3, axis: "minor"),
     ]
-    static var saved: [String: Model] = {
+    private static var _saved: [String: Model] = {
         if let d = UserDefaults.standard.data(forKey: key), let m = try? JSONDecoder().decode([String: Model].self, from: d) { return m }
         return [:]
     }()
+    static var saved: [String: Model] {
+        get { lock.lock(); defer { lock.unlock() }; return _saved }
+        set { lock.lock(); _saved = newValue; lock.unlock() }
+    }
     static func model(_ crop: String) -> Model { saved[crop] ?? builtIn[crop] ?? builtIn["برتقال"]! }
     static func axis(_ crop: String) -> String { model(crop).axis ?? (crop == "ليمون" ? "minor" : "major") }
     static func grams(_ dmm: Double, crop: String) -> Double {
@@ -295,18 +301,21 @@ struct LiveStatsPanel: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("\(fruits.count)")
                         .font(.system(size: 30, weight: .semibold, design: .rounded)).monospacedDigit()
+                        .contentTransition(.numericText())
                     Text(tr("حبة", "fruits")).font(.caption).foregroundStyle(.white.opacity(0.6))
                 }
                 Spacer()
                 VStack(alignment: .leading, spacing: 0) {
                     Text(String(format: "%.1f", mean))
                         .font(.system(size: 30, weight: .semibold, design: .rounded)).monospacedDigit()
+                        .contentTransition(.numericText())
                     Text(tr("متوسط القطر (مم)", "Mean diameter (mm)")).font(.caption).foregroundStyle(.white.opacity(0.6))
                 }
                 Spacer()
                 VStack(alignment: .leading, spacing: 0) {
                     Text(avgGrams > 0 ? "\(Int(avgGrams.rounded()))" : "—")
                         .font(.system(size: 30, weight: .semibold, design: .rounded)).monospacedDigit()
+                        .contentTransition(.numericText())
                     Text(tr("متوسط الوزن (جم)", "Mean weight (g)")).font(.caption).foregroundStyle(.white.opacity(0.6))
                 }
                 Spacer()
@@ -316,7 +325,9 @@ struct LiveStatsPanel: View {
                         .foregroundStyle(.black)
                         .frame(width: 56, height: 56)
                         .background(Color.white, in: Circle())
+                        .contentTransition(.symbolEffect(.replace))
                 }
+                .buttonStyle(PressableStyle(scale: 0.9))
                 .accessibilityLabel(frozen ? tr("كمّل", "Resume") : tr("ثبّت", "Freeze"))
             }
             HStack(alignment: .bottom, spacing: 6) {
@@ -359,6 +370,7 @@ struct LiveStatsPanel: View {
             .foregroundStyle(.white.opacity(0.5))
         }
         .foregroundStyle(.white)
+        .motion(DS.quick, value: fruits.count)
         .task { await WeightModels.refresh() }
     }
 }

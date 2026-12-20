@@ -62,9 +62,12 @@ struct LotField: View {
                 Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
             }
             .padding(12)
-            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .cardStyle()
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableStyle())
+        .accessibilityLabel(tr("اللوت", "Lot") + ": " + title)
+        .accessibilityHint(tr("دوس علشان تختار لوت تاني", "Tap to choose another lot"))
     }
 }
 
@@ -109,6 +112,7 @@ struct LotChooser: View {
 
     private func row(code: String, title: String, sub: String, detail: String) -> some View {
         Button {
+            Haptics.select()
             selected = code
             dismiss()
         } label: {
@@ -343,29 +347,34 @@ struct DefectLegend: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     Button {
-                        hideAll.toggle()
+                        Haptics.select()
+                        animate(DS.quick) { hideAll.toggle() }
                     } label: {
-                        Label(hideAll ? tr("أظهر الكل", "Show all") : tr("إخفاء الكل", "Hide all"), systemImage: hideAll ? "eye" : "eye.slash")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 10).padding(.vertical, 6)
-                            .background(Color(.secondarySystemGroupedBackground), in: Capsule())
+                        Pill(title: hideAll ? tr("أظهر الكل", "Show all") : tr("إخفاء الكل", "Hide all"),
+                             systemImage: hideAll ? "eye" : "eye.slash", on: hideAll)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableStyle(scale: 0.94))
                     ForEach(items, id: \.0) { pair in
                         let off = hidden.contains(pair.0) || hideAll
                         Button {
-                            if hidden.contains(pair.0) { hidden.remove(pair.0) } else { hidden.insert(pair.0) }
+                            Haptics.select()
+                            animate(DS.quick) {
+                                if hidden.contains(pair.0) { hidden.remove(pair.0) } else { hidden.insert(pair.0) }
+                            }
                         } label: {
                             HStack(spacing: 6) {
                                 Circle().fill(defectColor(pair.0, colors)).frame(width: 10, height: 10)
                                 Text(pair.0).font(.caption.weight(.medium)).strikethrough(off)
                                 Text("\(pair.1)").font(.caption2).foregroundStyle(.secondary)
                             }
-                            .padding(.horizontal, 10).padding(.vertical, 6)
-                            .background(Color(.secondarySystemGroupedBackground), in: Capsule())
+                            .padding(.horizontal, 11).padding(.vertical, 7)
+                            .background(DS.surface, in: Capsule())
+                            .overlay(Capsule().strokeBorder(DS.hairline, lineWidth: 0.5))
                             .opacity(off ? 0.45 : 1)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressableStyle(scale: 0.94))
+                        .accessibilityLabel(pair.0 + ", \(pair.1)")
+                        .accessibilityValue(off ? tr("مخفي", "hidden") : tr("ظاهر", "shown"))
                     }
                 }
             }
@@ -518,8 +527,10 @@ struct FruitMarks: View {
             }
         }
         if let n = best {
-            if hidden.contains(n) { hidden.remove(n) } else { hidden.insert(n) }
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            animate(DS.quick) {
+                if hidden.contains(n) { hidden.remove(n) } else { hidden.insert(n) }
+            }
+            Haptics.tap()
         } else {
             onTapEmpty()
         }
@@ -539,7 +550,7 @@ private struct FruitMark: View {
 
     private var outline: Path {
         Path { p in
-            guard let pl = f.poly, pl.count >= 3 else { return }
+            guard let pl = f.poly, pl.count >= 3, pl[0].count >= 2 else { return }
             p.move(to: pt(pl[0][0], pl[0][1]))
             for q in pl.dropFirst() where q.count >= 2 { p.addLine(to: pt(q[0], q[1])) }
             p.closeSubpath()
@@ -563,9 +574,8 @@ private struct FruitMark: View {
     var body: some View {
         let c = pt(f.cx ?? 0, f.cy ?? 0)
         ZStack(alignment: .topLeading) {
-            if !off {
-                outline.stroke(Color(hex: f.size_color ?? "#1f8a4c"), lineWidth: 1.5)
-            }
+            outline.stroke(Color(hex: f.size_color ?? "#1f8a4c"), lineWidth: 1.5)
+                .opacity(off ? 0 : 1)
             if !off && !sizesOff {
                 ruler.stroke(Color.black.opacity(0.7), style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
                 ruler.stroke(Color.white, style: StrokeStyle(lineWidth: 1.1, lineCap: .round))

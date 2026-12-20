@@ -49,13 +49,15 @@ final class LotStore: ObservableObject {
     /// Bring in lots created on the PC (or on another phone).
     func sync(host: String) async {
         guard !host.isEmpty, let remote = await API.lots(host: host) else { return }
-        await MainActor.run {
+        let merged: [Lot] = await MainActor.run {
             var merged = lots
             for r in remote where !merged.contains(where: { $0.code == r.code }) { merged.append(r) }
             lots = merged
             save()
+            return merged
         }
-        for l in lots where !remote.contains(where: { $0.code == l.code }) {
+        // lots made on this phone that the PC doesn't know yet (read from the copy, not off the main thread)
+        for l in merged where !remote.contains(where: { $0.code == l.code }) {
             await API.addLot(host: host, lot: l)
         }
     }
@@ -98,6 +100,7 @@ struct LotPickerView: View {
                     Section(tr("اللوتات", "Lots")) {
                         ForEach(filtered) { lot in
                             Button {
+                                Haptics.select()
                                 store.currentCode = lot.code
                                 dismiss()
                             } label: {
@@ -154,6 +157,7 @@ struct LotPickerView: View {
                         ToolbarItem(placement: .confirmationAction) {
                             Button(tr("حفظ", "Save")) {
                                 store.add(code: newCode, farm: newFarm, host: host)
+                                Haptics.success()
                                 newCode = ""; newFarm = ""
                                 adding = false
                                 dismiss()

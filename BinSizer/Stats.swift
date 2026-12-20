@@ -139,8 +139,8 @@ enum StatsAPI {
     }
 }
 
-let defectRed = Color(red: 0.80, green: 0.30, blue: 0.20)
-let goodGreen = Color(red: 0.24, green: 0.60, blue: 0.38)
+let defectRed = DS.danger
+let goodGreen = DS.success
 let sizeTones: [Color] = [
     Color(red: 0.62, green: 0.75, blue: 0.55), Color(red: 0.36, green: 0.62, blue: 0.42),
     Color(red: 0.13, green: 0.46, blue: 0.33), Color(red: 0.93, green: 0.60, blue: 0.20),
@@ -154,6 +154,7 @@ struct HBarChart: View {
     var tones: [Color]? = nil
     var tint: Color = brandGreen
     var labelWidth: CGFloat = 92
+    @State private var grown = false
 
     var body: some View {
         let top = Swift.max(1.0, items.map { $0.pct }.max() ?? 1)
@@ -169,20 +170,25 @@ struct HBarChart: View {
                         .frame(width: labelWidth, alignment: .leading)
                     GeometryReader { g in
                         ZStack(alignment: .leading) {
-                            RoundedRectangle(cornerRadius: 4).fill(Color(.tertiarySystemFill))
-                            RoundedRectangle(cornerRadius: 4).fill(col)
-                                .frame(width: it.pct <= 0 ? 0 : Swift.max(4, g.size.width * it.pct / top))
+                            RoundedRectangle(cornerRadius: 5, style: .continuous).fill(DS.sunken)
+                            RoundedRectangle(cornerRadius: 5, style: .continuous).fill(col)
+                                .frame(width: !grown || it.pct <= 0 ? 0 : Swift.max(4, g.size.width * it.pct / top))
                         }
                     }
                     .frame(height: 16)
+                    .accessibilityHidden(true)
                     Text(String(format: "%.0f%%", it.pct))
-                        .font(.footnote.weight(.semibold))
+                        .font(.system(.footnote, design: .rounded).weight(.semibold))
                         .monospacedDigit()
-                        .frame(width: 42, alignment: .trailing)
+                        .contentTransition(.numericText())
+                        .frame(width: 44, alignment: .trailing)
                 }
+                .accessibilityElement(children: .combine)
             }
         }
-        .animation(.easeOut(duration: 0.35), value: items)
+        .motion(.easeOut(duration: 0.45), value: items)
+        .motion(.spring(response: 0.6, dampingFraction: 0.85), value: grown)
+        .onAppear { grown = true }
     }
 }
 
@@ -264,34 +270,31 @@ struct StatsView: View {
                         connectCard
                     } else {
                         LotField(title: selectedTitle, subtitle: farmOf(selected)) { choosing = true }
-                        if queue.pending > 0 || (stats?.pending ?? 0) > 0 { pendingLine }
+                        if queue.pending > 0 || (stats?.pending ?? 0) > 0 {
+                            pendingLine.transition(.move(edge: .top).combined(with: .opacity))
+                        }
                         if let s = stats {
                             LotSummaryContent(s: s)
+                                .transition(.opacity)
                             if !selected.isEmpty {
                                 NavigationLink(value: selected) {
-                                    HStack {
-                                        Image(systemName: "photo.on.rectangle.angled")
-                                        Text(tr("صور اللوت وتحليل كل صورة", "Lot photos and per-photo analysis"))
-                                            .font(.subheadline.weight(.semibold))
-                                        Spacer()
-                                        Image(systemName: AppPrefs.isArabic ? "chevron.left" : "chevron.right")
-                                            .font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                                    }
-                                    .padding(14)
-                                    .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                    LinkRow(icon: "photo.on.rectangle.angled", title: tr("صور اللوت وتحليل كل صورة", "Lot photos and per-photo analysis"))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PressableStyle())
                             }
                         } else if failed {
                             offlineCard
                         } else {
-                            ProgressView().padding(.top, 40)
+                            VStack(spacing: DS.gap) { SkeletonCard(rows: 1); SkeletonCard(rows: 4); SkeletonCard(rows: 3) }
+                                .transition(.opacity)
                         }
                     }
                 }
-                .padding(16)
+                .padding(DS.pad)
+                .motion(value: stats == nil)
+                .motion(value: queue.pending > 0 || (stats?.pending ?? 0) > 0)
             }
-            .background(Color(.systemGroupedBackground))
+            .background(DS.canvas)
             .navigationTitle(tr("الإحصائيات", "Statistics"))
             .navigationDestination(for: String.self) { lot in LotBinsView(lot: lot) }
             .toolbar {
@@ -315,18 +318,6 @@ struct StatsView: View {
         }
     }
 
-    private var lotPicker: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                chip(code: "", title: tr("كل اللوتات", "All lots"), farm: "")
-                ForEach(lotCodes, id: \.self) { c in
-                    chip(code: c, title: c, farm: farmOf(c))
-                }
-            }
-            .padding(.vertical, 2)
-        }
-    }
-
     private var lotCodes: [String] {
         var out: [String] = []
         for r in reports { if let l = r.lot, !l.isEmpty, !out.contains(l) { out.append(l) } }
@@ -336,23 +327,6 @@ struct StatsView: View {
 
     private func farmOf(_ code: String) -> String {
         reports.first { $0.lot == code }?.farm ?? lots.lots.first { $0.code == code }?.farm ?? ""
-    }
-
-    private func chip(code: String, title: String, farm: String) -> some View {
-        let on = selected == code
-        return Button {
-            selected = code
-        } label: {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                if !farm.isEmpty { Text(farm).font(.caption2).lineLimit(1).opacity(0.75) }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .foregroundStyle(on ? Color.white : Color.primary)
-            .background(on ? brandGreen : Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        }
-        .buttonStyle(.plain)
     }
 
     private var pendingLine: some View {
@@ -368,25 +342,17 @@ struct StatsView: View {
     }
 
     private var connectCard: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "desktopcomputer").font(.system(size: 34)).foregroundStyle(.secondary)
-            Text(tr("اكتب عنوان الكمبيوتر الأول", "Enter the PC address first")).font(.headline)
-            Button(tr("فتح الإعدادات", "Open Settings"), action: openSettings)
-                .buttonStyle(.borderedProminent).tint(brandGreen)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 60)
+        StateView(icon: "desktopcomputer", title: tr("اكتب عنوان الكمبيوتر الأول", "Enter the PC address first"),
+                  message: tr("الإحصائيات بتيجي من برنامج G-sort على الكمبيوتر.", "Statistics come from G-sort on the PC."),
+                  tint: DS.green, actionTitle: tr("فتح الإعدادات", "Open Settings"), action: openSettings)
+            .padding(.top, 40)
     }
 
     private var offlineCard: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "wifi.exclamationmark").font(.system(size: 32)).foregroundStyle(.secondary)
-            Text(tr("مش قادر يوصل للكمبيوتر", "Can't reach the PC")).font(.headline)
-            Text(tr("اتأكد إن G-sort شغال على الكمبيوتر، واسحب لتحت علشان تحاول تاني.", "Make sure G-sort is running on the PC, then pull down to retry."))
-                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 50)
+        StateView(icon: "wifi.exclamationmark", title: tr("مش قادر يوصل للكمبيوتر", "Can't reach the PC"),
+                  message: tr("اتأكد إن G-sort شغال على الكمبيوتر وإن الموبايل على نفس الشبكة.", "Make sure G-sort is running on the PC and the phone is on the same network."),
+                  tint: DS.warning, actionTitle: tr("حاول تاني", "Try again"), action: { Task { await load() } })
+            .padding(.top, 30)
     }
 
     private func load() async {
@@ -397,7 +363,9 @@ struct StatsView: View {
         let (rr, ss) = await (r, s)
         await MainActor.run {
             if let rr { reports = rr }
-            if let ss { stats = ss; failed = false } else if stats == nil { failed = true }
+            animate {
+                if let ss { stats = ss; failed = false } else if stats == nil { failed = true }
+            }
             loading = false
         }
     }
@@ -415,22 +383,33 @@ struct ReportsView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(spacing: 12) {
-                    if !loaded && !failed {
-                        ProgressView().padding(.top, 40)
+                    if host.isEmpty {
+                        StateView(icon: "desktopcomputer", title: tr("اكتب عنوان الكمبيوتر الأول", "Enter the PC address first"),
+                                  message: tr("من تبويب الإعدادات.", "In the Settings tab."), tint: DS.green)
+                            .padding(.top, 40)
+                    } else if !loaded && !failed {
+                        ForEach(0..<3, id: \.self) { _ in SkeletonCard(rows: 2) }
                     } else if failed && reports.isEmpty {
-                        Text(tr("مش قادر يوصل للكمبيوتر", "Can't reach the PC"))
-                            .foregroundStyle(.secondary).padding(.top, 50)
+                        StateView(icon: "wifi.exclamationmark", title: tr("مش قادر يوصل للكمبيوتر", "Can't reach the PC"),
+                                  message: tr("اتأكد إن G-sort شغال على الكمبيوتر.", "Make sure G-sort is running on the PC."),
+                                  tint: DS.warning, actionTitle: tr("حاول تاني", "Try again"), action: { Task { await load() } })
+                            .padding(.top, 30)
                     } else if reports.isEmpty {
-                        Text(tr("لسه مفيش تقارير", "No reports yet")).foregroundStyle(.secondary).padding(.top, 50)
+                        StateView(icon: "doc.text.magnifyingglass", title: tr("لسه مفيش تقارير", "No reports yet"),
+                                  message: tr("صوّر أول صندوق وهيظهر تقرير اللوت هنا.", "Scan the first bin and the lot report shows up here."),
+                                  tint: DS.green)
+                            .padding(.top, 30)
                     }
                     ForEach(reports, id: \.reportKey) { r in
                         NavigationLink(value: r.reportKey) { ReportCard(r: r) }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PressableStyle())
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
                     }
                 }
-                .padding(16)
+                .padding(DS.pad)
+                .motion(value: reports.map(\.reportKey))
             }
-            .background(Color(.systemGroupedBackground))
+            .background(DS.canvas)
             .navigationTitle(tr("التقارير", "Reports"))
             .navigationDestination(for: String.self) { key in
                 if let r = reports.first(where: { $0.reportKey == key }) { ReportDetailView(r: r) }
@@ -441,6 +420,7 @@ struct ReportsView: View {
     }
 
     private func load() async {
+        guard !host.isEmpty else { loaded = true; return }
         let r = try? await StatsAPI.get([LotStats].self, "/api/reports")
         await MainActor.run {
             if let r { reports = r.filter { $0.bins > 0 || !($0.lot ?? "").isEmpty }; failed = false } else { failed = true }
@@ -506,8 +486,9 @@ struct ReportCard: View {
                 }
             }
         }
-        .padding(14)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(DS.pad)
+        .cardStyle()
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -563,21 +544,14 @@ struct ReportDetailView: View {
                     NavigationLink {
                         LotBinsView(lot: lot)
                     } label: {
-                        HStack {
-                            Image(systemName: "photo.on.rectangle.angled")
-                            Text(tr("صور اللوت", "Lot photos")).font(.subheadline.weight(.semibold))
-                            Spacer()
-                            Text("\(r.bins)").foregroundStyle(.secondary)
-                        }
-                        .padding(14)
-                        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        LinkRow(icon: "photo.on.rectangle.angled", title: tr("صور اللوت", "Lot photos"), detail: "\(r.bins)")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableStyle())
                 }
             }
-            .padding(16)
+            .padding(DS.pad)
         }
-        .background(Color(.systemGroupedBackground))
+        .background(DS.canvas)
         .navigationTitle(r.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -611,7 +585,8 @@ struct LotBinsView: View {
             }
             if let bins = data?.bins {
                 if bins.isEmpty {
-                    Text(tr("لسه مفيش صور في اللوت ده", "No photos in this lot yet")).foregroundStyle(.secondary)
+                    StateView(icon: "photo.on.rectangle", title: tr("لسه مفيش صور في اللوت ده", "No photos in this lot yet"), tint: DS.green)
+                        .listRowBackground(Color.clear)
                 }
                 ForEach(bins) { b in
                     NavigationLink {
@@ -621,12 +596,21 @@ struct LotBinsView: View {
                     }
                 }
             } else if failed {
-                Text(tr("مش قادر يوصل للكمبيوتر", "Can't reach the PC")).foregroundStyle(.secondary)
+                StateView(icon: "wifi.exclamationmark", title: tr("مش قادر يوصل للكمبيوتر", "Can't reach the PC"), tint: DS.warning,
+                          actionTitle: tr("حاول تاني", "Try again"), action: { Task { await load() } })
+                    .listRowBackground(Color.clear)
             } else {
-                ProgressView()
+                ForEach(0..<6, id: \.self) { _ in
+                    HStack(spacing: 12) {
+                        SkeletonBlock(height: 76, width: 58)
+                        VStack(alignment: .leading, spacing: 8) { SkeletonBlock(height: 14, width: 120); SkeletonBlock(height: 10, width: 160) }
+                    }
+                    .modifier(Shimmer())
+                }
             }
         }
         .listStyle(.insetGrouped)
+        .motion(value: data?.bins.map(\.id) ?? [])
         .navigationTitle(tr("صور لوت", "Lot") + " " + lot)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
@@ -636,7 +620,7 @@ struct LotBinsView: View {
     private func load() async {
         let r = try? await StatsAPI.get(LotBins.self, "/api/lot_bins", ["lot": lot])
         await MainActor.run {
-            if let r { data = r; failed = false } else { failed = true }
+            if let r { data = r; failed = false } else if data == nil { failed = true }
         }
     }
 }
@@ -646,10 +630,10 @@ struct BinRowView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            AsyncImage(url: StatsAPI.binImage(b.id, thumb: true)) { img in
+            RemoteImage(url: StatsAPI.binImage(b.id, thumb: true), maxPixel: 240) { img in
                 img.resizable().scaledToFill()
             } placeholder: {
-                Color(.tertiarySystemFill)
+                DS.sunken
             }
             .frame(width: 58, height: 76)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -672,6 +656,7 @@ struct BinRowView: View {
             }
         }
         .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -696,7 +681,7 @@ struct BinDetailView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 14) {
-                AsyncImage(url: StatsAPI.photo(id)) { img in
+                RemoteImage(url: StatsAPI.photo(id), maxPixel: 2400) { img in
                     img.resizable().scaledToFit()
                         .overlay { if let m = meta { DefectMarks(fruits: m.fruits, colors: m.defect_colors ?? [:], hidden: hiddenDefects, hideAll: hideAllMarks) } }
                         .overlay {
@@ -705,9 +690,11 @@ struct BinDetailView: View {
                             }
                         }
                 } placeholder: {
-                    Color(.tertiarySystemFill).aspectRatio(0.75, contentMode: .fit).overlay(ProgressView())
+                    DS.sunken.aspectRatio(0.75, contentMode: .fit).modifier(Shimmer())
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
+                .accessibilityLabel(tr("صورة الصندوق", "Bin photo"))
+                .accessibilityHint(tr("دوس على الحباية تخفيها، أو برة الحبات تكبّر الصورة", "Tap a fruit to hide it, or elsewhere to enlarge"))
                 .overlay(alignment: .bottomTrailing) {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
                         .font(.footnote.weight(.semibold)).foregroundStyle(.white)
@@ -717,15 +704,13 @@ struct BinDetailView: View {
                 if meta != nil {
                     HStack {
                         Button {
-                            hideSizes.toggle()
+                            Haptics.select()
+                            animate(DS.quick) { hideSizes.toggle() }
                         } label: {
-                            Label(hideSizes ? tr("أظهر المقاسات", "Show sizes") : tr("إخفاء المقاسات", "Hide sizes"),
-                                  systemImage: hideSizes ? "ruler" : "eye.slash")
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 10).padding(.vertical, 6)
-                                .background(Color(.secondarySystemGroupedBackground), in: Capsule())
+                            Pill(title: hideSizes ? tr("أظهر المقاسات", "Show sizes") : tr("إخفاء المقاسات", "Hide sizes"),
+                                 systemImage: hideSizes ? "ruler" : "eye.slash", on: hideSizes)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressableStyle(scale: 0.94))
                         Spacer()
                         Text(tr("دوس على الحباية تخفيها", "Tap a fruit to hide it")).font(.caption2).foregroundStyle(.secondary)
                     }
@@ -762,28 +747,42 @@ struct BinDetailView: View {
                         }
                     }
                 } else if failed {
-                    Text(tr("مش قادر يوصل للكمبيوتر", "Can't reach the PC")).foregroundStyle(.secondary)
+                    StateView(icon: "wifi.exclamationmark", title: tr("مش قادر يوصل للكمبيوتر", "Can't reach the PC"), tint: DS.warning,
+                              actionTitle: tr("حاول تاني", "Try again"), action: { Task { await load() } })
                 } else {
-                    ProgressView()
+                    SkeletonCard(rows: 1)
+                    SkeletonCard(rows: 5)
                 }
             }
-            .padding(16)
+            .padding(DS.pad)
         }
-        .background(Color(.systemGroupedBackground))
+        .background(DS.canvas)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
+        // `presenting:` hands the chosen fruit to the buttons, so the correction is sent even though the dialog
+        // clears `fixing` as it closes (reading `fixing` inside the button could find it already nil).
         .confirmationDialog(fixing.map { tr("الحباية رقم \($0.n) هي:", "Fruit #\($0.n) is:") } ?? "",
                             isPresented: Binding(get: { fixing != nil }, set: { if !$0 { fixing = nil } }),
-                            titleVisibility: .visible) {
+                            titleVisibility: .visible, presenting: fixing) { f in
+            if classes.isEmpty {
+                Button(tr("بيحمّل الأنواع... جرّب تاني", "Loading classes… try again")) {}
+            }
             ForEach(classes) { c in
                 Button(c.name, role: c.key == "not_fruit" ? .destructive : nil) {
-                    if let f = fixing { Task { await correct(f.n, c.key) } }
+                    Task { await correct(f.n, c.key) }
                 }
             }
             Button(tr("إلغاء", "Cancel"), role: .cancel) {}
         }
-        .overlay { if saving { ProgressView().padding(20).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) } }
+        .overlay {
+            if saving {
+                ProgressView().controlSize(.large).padding(24)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
+                    .transition(.scale(scale: 0.9).combined(with: .opacity))
+            }
+        }
+        .motion(DS.quick, value: saving)
         .alert(tr("مقدرتش أحفظ", "Not saved"), isPresented: Binding(get: { corrError != nil }, set: { if !$0 { corrError = nil } })) {
             Button(tr("حسناً", "OK"), role: .cancel) {}
         } message: { Text(corrError ?? "") }
@@ -807,8 +806,11 @@ struct BinDetailView: View {
             fixing = nil
             if label == "not_fruit" { hiddenFruits.removeAll() }   // the numbers after it moved up by one
             if code != 200 {
+                Haptics.error()
                 corrError = tr("التصحيح ما اتحفظش. اتأكد إن الموبايل متوصل بالكمبيوتر وجرّب تاني.",
                                "The correction was not saved. Check the phone is connected to the PC and try again.")
+            } else {
+                Haptics.success()
             }
         }
     }
@@ -821,12 +823,12 @@ struct BinDetailView: View {
             let (data, _) = try await URLSession.shared.data(for: req)
             let m = try JSONDecoder().decode(BinMeta.self, from: data)
             let s = try JSONDecoder().decode(LotStats.self, from: data)
-            await MainActor.run { meta = m; stats = s }
+            await MainActor.run { animate { meta = m; stats = s; failed = false } }
             if classes.isEmpty, let c = try? await StatsAPI.get([QualityClass].self, "/api/quality_classes", ["crop": m.crop_key ?? ""]) {
                 await MainActor.run { classes = c }   // the defect list of this bin's crop
             }
         } catch {
-            await MainActor.run { failed = true }
+            await MainActor.run { if meta == nil { failed = true } }
         }
     }
 }
@@ -883,7 +885,7 @@ struct ZoomImageView: View {
     var body: some View {
         ZStack(alignment: .topTrailing) {
             Color.black.ignoresSafeArea()
-            AsyncImage(url: url) { img in
+            RemoteImage(url: url, maxPixel: 4096) { img in
                 img.resizable().scaledToFit()
                     .overlay {
                         if let fruits, let hidden {
@@ -893,8 +895,8 @@ struct ZoomImageView: View {
                     .scaleEffect(scale)
                     .offset(offset)
                     .gesture(
-                        MagnificationGesture()
-                            .onChanged { v in scale = Swift.min(6, Swift.max(1, last * v)) }
+                        MagnifyGesture()
+                            .onChanged { v in scale = Swift.min(6, Swift.max(1, last * v.magnification)) }
                             .onEnded { _ in last = scale; if scale <= 1 { offset = .zero; lastOffset = .zero } }
                             .simultaneously(with: DragGesture()
                                 .onChanged { v in
@@ -903,18 +905,44 @@ struct ZoomImageView: View {
                                 .onEnded { _ in lastOffset = offset })
                     )
                     .onTapGesture(count: 2) {
-                        withAnimation(.easeOut(duration: 0.2)) {
+                        animate(DS.spring) {
                             if scale > 1 { scale = 1; last = 1; offset = .zero; lastOffset = .zero } else { scale = 2.5; last = 2.5 }
                         }
                     }
             } placeholder: {
-                ProgressView().tint(.white)
+                ProgressView().tint(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             Button(action: close) {
                 Image(systemName: "xmark").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
-                    .frame(width: 38, height: 38).background(.white.opacity(0.18), in: Circle())
+                    .frame(width: 40, height: 40).glassCapsule()
             }
+            .buttonStyle(PressableStyle(scale: 0.9))
+            .accessibilityLabel(tr("إغلاق", "Close"))
             .padding(16)
         }
+    }
+}
+
+/// A tappable row that opens another screen.
+struct LinkRow: View {
+    let icon: String
+    let title: String
+    var detail: String? = nil
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(DS.green)
+                .frame(width: 34, height: 34)
+                .background(DS.green.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+            Spacer()
+            if let detail { Text(detail).font(.subheadline).foregroundStyle(.secondary).monospacedDigit() }
+            Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+        }
+        .padding(12)
+        .cardStyle()
+        .contentShape(Rectangle())
     }
 }

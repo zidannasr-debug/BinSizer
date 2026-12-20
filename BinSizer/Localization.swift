@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// App language and look. Saved on the phone.
 enum AppPrefs {
@@ -51,8 +52,10 @@ struct RootView: View {
         .environment(\.locale, Locale(identifier: lang == "ar" ? "ar" : "en"))
         .preferredColorScheme((Appearance(rawValue: appearance) ?? .system).scheme)
         .onAppear {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.7) {
-                withAnimation(.easeInOut(duration: 0.45)) { showSplash = false }
+            // short, and shorter still with Reduce Motion: the splash should never hold the user up
+            let wait = UIAccessibility.isReduceMotionEnabled ? 0.5 : 1.1
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
+                animate(.easeInOut(duration: 0.4)) { showSplash = false }
             }
         }
     }
@@ -60,6 +63,7 @@ struct RootView: View {
 
 /// G-sort logo in the middle with a short, quiet animation.
 struct SplashView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var appear = false
     @State private var ring = false
     @State private var title = false
@@ -89,10 +93,12 @@ struct SplashView: View {
             }
         }
         .onAppear {
-            withAnimation(.spring(response: 0.6, dampingFraction: 0.72)) { appear = true }
-            withAnimation(.easeOut(duration: 1.2).delay(0.25)) { ring = true }
-            withAnimation(.easeOut(duration: 0.5).delay(0.45)) { title = true }
+            if reduce { appear = true; title = true; return }
+            withAnimation(.spring(response: 0.55, dampingFraction: 0.72)) { appear = true }
+            withAnimation(.easeOut(duration: 1.0).delay(0.15)) { ring = true }
+            withAnimation(.easeOut(duration: 0.45).delay(0.3)) { title = true }
         }
+        .accessibilityHidden(true)
     }
 }
 
@@ -128,7 +134,10 @@ struct MainTabs: View {
                 .tag(AppTab.settings)
         }
         .tint(brandGreen)
-        .task { UploadQueue.askPermission() }
+        .task {
+            // UI tests run without the system permission alert in the way
+            if !ProcessInfo.processInfo.arguments.contains("-uitest") { UploadQueue.askPermission() }
+        }
         .task(id: host) {
             await lots.sync(host: host)
             queue.kick()

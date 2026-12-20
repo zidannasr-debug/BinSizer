@@ -8,9 +8,9 @@ struct StatusLine: Identifiable {
 
     var color: Color {
         switch kind {
-        case .ok: return Color(red: 0.20, green: 0.65, blue: 0.35)
-        case .warn: return Color(red: 0.90, green: 0.60, blue: 0.10)
-        case .fail: return Color(red: 0.85, green: 0.25, blue: 0.20)
+        case .ok: return DS.success
+        case .warn: return DS.warning
+        case .fail: return DS.danger
         }
     }
 }
@@ -56,10 +56,13 @@ struct SettingsView: View {
                     .disabled(testing || host.isEmpty)
 
                     ForEach(lines) { line in
-                        HStack(spacing: 10) {
-                            Circle().fill(line.color).frame(width: 8, height: 8)
+                        Label {
                             Text(line.text).font(.subheadline)
+                        } icon: {
+                            Image(systemName: line.kind == .ok ? "checkmark.circle.fill" : (line.kind == .warn ? "exclamationmark.triangle.fill" : "xmark.octagon.fill"))
+                                .foregroundStyle(line.color)
                         }
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                     }
                 } header: {
                     Text(tr("الكمبيوتر", "PC"))
@@ -159,7 +162,8 @@ struct SettingsView: View {
                 out.append(StatusLine(kind: .fail, text: tr("مش قادر يوصل. اتأكد إن G-sort شغال على الكمبيوتر والعنوان صح.", "Can't connect. Make sure G-sort is running on the PC and the address is right.")))
             }
             await MainActor.run {
-                lines = out
+                if out.contains(where: { $0.kind == .fail }) { Haptics.error() } else { Haptics.success() }
+                animate { lines = out }
                 testing = false
             }
         }

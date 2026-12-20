@@ -10,8 +10,8 @@ struct BinSizerApp: App {
     }
 }
 
-let brandGreen = Color(red: 0.09, green: 0.30, blue: 0.20)
-let brandOrange = Color(red: 0.93, green: 0.49, blue: 0.13)
+let brandGreen = DS.green
+let brandOrange = DS.orange
 
 struct ResultBox: Identifiable {
     let id = UUID()
@@ -98,6 +98,9 @@ struct ContentView: View {
             .min { hypot($0.rect.midX - 0.5, $0.rect.midY - 0.5) < hypot($1.rect.midX - 0.5, $1.rect.midY - 0.5) }?.dmm ?? 0
     }
     @State private var readySince: Date? = nil
+    /// kept in @State: written inline in `body`, a new timer was made on every redraw (several times a second
+    /// while the camera runs), so the 0.3 s tick kept restarting and auto-capture could fire late or not at all
+    @State private var tick = Timer.publish(every: 0.3, on: .main, in: .common).autoconnect()
     @State private var armed = true          // auto capture waits until the phone moves to the next bin
 
     /// The first thing that is not right yet, or nil when the photo will be good.
@@ -147,8 +150,12 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 topBar
                 Spacer()
-                if mode == .bin { bottomBar } else if mode == .live { liveBar } else { calibBar }
+                Group {
+                    if mode == .bin { bottomBar } else if mode == .live { liveBar } else { calibBar }
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+            .motion(value: mode)
 
             if busy { busyOverlay }
             if sentFlash {
@@ -165,6 +172,7 @@ struct ContentView: View {
             if host.isEmpty { showSettings = true }
         }
         .onChange(of: mode) { _, m in
+            Haptics.select()
             if m == .live {
                 let det = live
                 ar.onFrame = { frame in det.process(frame) }
@@ -188,7 +196,7 @@ struct ContentView: View {
         .onChange(of: crop) { _, c in live.crop = Crops.named(c) }
         .onChange(of: sizeFactor) { _, f in live.sizeFactor = f }
         .sheet(isPresented: $calibrating) { SizeCalibrationView(reading: middleReading, factor: $sizeFactor) }
-        .onReceive(Timer.publish(every: 0.3, on: .main, in: .common).autoconnect()) { _ in autoTick() }
+        .onReceive(tick) { _ in autoTick() }
         .onDisappear { visible = false; ar.pause() }
         .sheet(isPresented: $showSettings) {
             SettingsView(host: $host, crop: $crop, onCalibrate: { showSettings = false; mode = .calib })
@@ -220,9 +228,10 @@ struct ContentView: View {
                         Text(tr("خروج", "Exit")).font(.subheadline.weight(.semibold)).foregroundStyle(.black)
                             .padding(.horizontal, 14).padding(.vertical, 7).background(Color.white, in: Capsule())
                     }
+                    .buttonStyle(PressableStyle(scale: 0.94))
                 }
                 .padding(.horizontal, 12).padding(.vertical, 8)
-                .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .glass()
             } else {
             Picker("", selection: $mode) {
                 Text(tr("فحص صندوق", "Bin scan")).tag(AppMode.bin)
@@ -230,8 +239,7 @@ struct ContentView: View {
             }
             .pickerStyle(.segmented)
             .padding(3)
-            .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .colorScheme(.dark)
+            .glass()
             }
 
             HStack {
@@ -240,37 +248,61 @@ struct ContentView: View {
                     Text(ar.distanceText)
                         .font(.system(.subheadline, design: .rounded).weight(.semibold))
                         .monospacedDigit()
+                        .contentTransition(.numericText())
                         .foregroundStyle(.white)
                 }
                 .padding(.horizontal, 12).padding(.vertical, 7)
-                .background(Color.black.opacity(0.45), in: Capsule())
+                .glassCapsule()
+                .motion(DS.quick, value: ar.distanceText)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(tr("المسافة", "Distance") + " " + ar.distanceText)
 
                 uploadPill
 
                 Spacer()
 
-                Button { autoShoot.toggle(); armed = true; readySince = nil } label: {
+                Button {
+                    Haptics.select()
+                    animate(DS.quick) { autoShoot.toggle() }
+                    armed = true; readySince = nil
+                } label: {
                     Text("AUTO")
                         .font(.system(size: 11, weight: .heavy, design: .rounded))
                         .foregroundStyle(autoShoot ? .black : .white)
-                        .frame(width: 46, height: 30)
-                        .background(autoShoot ? Color(red: 0.35, green: 0.85, blue: 0.50) : Color.black.opacity(0.45), in: Capsule())
+                        .frame(width: 50, height: 32)
+                        .background(autoShoot ? AnyShapeStyle(DS.camGood) : AnyShapeStyle(.ultraThinMaterial), in: Capsule())
+                        .overlay(Capsule().strokeBorder(DS.glassStroke, lineWidth: 0.5))
+                        .environment(\.colorScheme, .dark)
                 }
+                .buttonStyle(PressableStyle(scale: 0.92))
                 .accessibilityLabel(tr("تصوير تلقائي", "Auto capture"))
+                .accessibilityValue(autoShoot ? tr("شغّال", "On") : tr("مقفول", "Off"))
 
                 Button { showSettings = true } label: {
                     Image(systemName: "slider.horizontal.3")
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 38, height: 38)
-                        .background(Color.black.opacity(0.45), in: Circle())
+                        .frame(width: 40, height: 40)
+                        .glassCapsule()
                 }
+                .buttonStyle(PressableStyle(scale: 0.92))
                 .accessibilityLabel(tr("الإعدادات", "Settings"))
             }
-            Text(problem ?? (autoShoot ? tr("ثابت… هيصوّر لوحده", "Steady… capturing automatically") : tr("جاهز، صوّر", "Ready, take the photo")))
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(.white.opacity(0.9))
-                .shadow(color: .black.opacity(0.5), radius: 3)
+            if mode != .calib {
+                HStack(spacing: 6) {
+                    Image(systemName: problem == nil ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                        .foregroundStyle(problem == nil ? DS.camGood : DS.camWarn)
+                        .contentTransition(.symbolEffect(.replace))
+                    Text(problem ?? (autoShoot ? tr("ثابت… هيصوّر لوحده", "Steady… capturing automatically") : tr("جاهز، صوّر", "Ready, take the photo")))
+                        .contentTransition(.opacity)
+                }
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .glassCapsule()
+                .motion(DS.quick, value: problem)
+                .accessibilityElement(children: .combine)
+            }
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
@@ -300,9 +332,13 @@ struct ContentView: View {
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 12)
-            .frame(height: 40)
-            .background(Color.white.opacity(lots.current == nil ? 0.18 : 0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .frame(height: 42)
+            .background(Color.white.opacity(lots.current == nil ? 0.16 : 0.1), in: RoundedRectangle(cornerRadius: DS.radiusSmall, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: DS.radiusSmall, style: .continuous)
+                .strokeBorder(lots.current == nil ? DS.camWarn.opacity(0.6) : DS.glassStroke, lineWidth: lots.current == nil ? 1 : 0.5))
         }
+        .buttonStyle(PressableStyle())
+        .accessibilityHint(tr("اختار اللوت اللي بتصوّره", "Choose the lot you are scanning"))
     }
 
     private var bottomBar: some View {
@@ -321,16 +357,18 @@ struct ContentView: View {
                 }
                 .padding(.horizontal, 12)
                 .frame(height: 42)
-                .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: DS.radiusSmall, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: DS.radiusSmall, style: .continuous).strokeBorder(DS.glassStroke, lineWidth: 0.5))
 
                 cropMenu
             }
 
             Button(action: shoot) {
                 ZStack {
-                    Circle().stroke(Color.white, lineWidth: 4).frame(width: 78, height: 78)
+                    Circle().stroke(problem == nil ? DS.camGood : Color.white, lineWidth: 4).frame(width: 80, height: 80)
                     Circle().fill(Color.white).frame(width: 64, height: 64)
                 }
+                .motion(.easeInOut(duration: 0.25), value: problem == nil)
             }
             .buttonStyle(ShutterStyle())
             .disabled(!ar.supported)
@@ -341,7 +379,16 @@ struct ContentView: View {
         .padding(.top, 16)
         .padding(.bottom, 10)
         .frame(maxWidth: .infinity)
-        .background(Color.black.opacity(0.55).ignoresSafeArea(edges: .bottom))
+        .background(bottomGlass)
+    }
+
+    /// dark glass under the bottom controls, rounded at the top
+    private var bottomGlass: some View {
+        UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22, style: .continuous)
+            .fill(.ultraThinMaterial)
+            .overlay(Color.black.opacity(0.35).clipShape(UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22, style: .continuous)))
+            .environment(\.colorScheme, .dark)
+            .ignoresSafeArea(edges: .bottom)
     }
 
     private var cropMenu: some View {
@@ -361,8 +408,10 @@ struct ContentView: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 12)
             .frame(height: 42)
-            .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: DS.radiusSmall, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: DS.radiusSmall, style: .continuous).strokeBorder(DS.glassStroke, lineWidth: 0.5))
         }
+        .accessibilityLabel(tr("الصنف", "Crop") + ": " + Crops.named(crop).display)
     }
 
     private var liveBar: some View {
@@ -383,7 +432,7 @@ struct ContentView: View {
                 LiveStatsPanel(fruits: live.fruits, crop: Crops.named(crop), frozen: live.frozen, fps: live.fps,
                                quality: quality, sizeFactor: sizeFactor, onCalibrate: { calibrating = true }) {
                     live.frozen.toggle()
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    Haptics.tap()
                 }
             }
         }
@@ -391,7 +440,7 @@ struct ContentView: View {
         .padding(.top, 14)
         .padding(.bottom, 10)
         .frame(maxWidth: .infinity)
-        .background(Color.black.opacity(0.6).ignoresSafeArea(edges: .bottom))
+        .background(bottomGlass)
     }
 
     private var calibBar: some View {
@@ -432,14 +481,14 @@ struct ContentView: View {
         .padding(.top, 14)
         .padding(.bottom, 10)
         .frame(maxWidth: .infinity)
-        .background(Color.black.opacity(0.6).ignoresSafeArea(edges: .bottom))
+        .background(bottomGlass)
     }
 
     private func calibShoot() {
         if host.isEmpty { showSettings = true; return }
         calibBusy = true
         calibLiveRaw = balls.average
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        Haptics.shutter()
         ar.captureHighRes(bin: "calibration", crop: crop, extra: ["ball_mm": ballMM, "lang": AppPrefs.lang]) { packet in
             guard let packet else {
                 calibBusy = false
@@ -451,6 +500,7 @@ struct ContentView: View {
                 let r = await CalibAPI.measure(packet, host: h)
                 await MainActor.run {
                     calibBusy = false
+                    if r?.ok == true { Haptics.success() } else { Haptics.error() }
                     calibResult = r ?? CalibResult(ok: false, message: tr("مقدرتش أوصل للكمبيوتر. اتأكد إن G-sort شغال على الكمبيوتر.", "Couldn't reach the PC. Make sure G-sort is running on it."),
                                                    balls: nil, ball_mm: nil, current: nil, factor: nil, now_mm: nil, after_mm: nil, warning: nil)
                 }
@@ -479,14 +529,20 @@ struct ContentView: View {
             HStack(spacing: 6) {
                 Image(systemName: queue.lastError != nil && !queue.sending ? "icloud.slash" : "arrow.up.circle")
                     .font(.system(size: 13, weight: .semibold))
+                    .symbolEffect(.pulse, isActive: queue.sending)
                 Text(queue.pending > 0 ? tr("\(queue.pending) بيترفعوا", "\(queue.pending) uploading") : tr("مستني الكمبيوتر", "Waiting for PC"))
                     .font(.system(.subheadline, design: .rounded).weight(.semibold))
                     .monospacedDigit()
+                    .contentTransition(.numericText())
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 12).padding(.vertical, 7)
-            .background(Color.black.opacity(0.45), in: Capsule())
-            .onTapGesture { queue.kick() }
+            .glassCapsule()
+            .motion(DS.quick, value: queue.pending)
+            .transition(.scale(scale: 0.8).combined(with: .opacity))
+            .onTapGesture { Haptics.tap(); queue.kick() }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint(tr("دوس علشان يحاول يبعت دلوقتي", "Tap to try sending now"))
         }
     }
 
@@ -512,20 +568,22 @@ struct ContentView: View {
         guard let lot = lots.current else { showLots = true; return }
         binFocused = false
         let name = binName
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        withAnimation(.easeOut(duration: 0.08)) { sentFlash = true }
+        Haptics.shutter()
+        animate(.easeOut(duration: 0.08)) { sentFlash = true }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-            withAnimation(.easeIn(duration: 0.2)) { sentFlash = false }
+            animate(.easeIn(duration: 0.2)) { sentFlash = false }
         }
         ar.captureHighRes(bin: name, crop: crop,
                           extra: ["lot": lot.code, "farm": lot.farm, "lang": AppPrefs.lang]) { packet in
             guard let packet else {
+                Haptics.error()
                 errorText = tr("الكاميرا لسه بتجهز. استنى ثانية وجرّب تاني.", "The camera is still starting. Wait a second and try again.")
                 return
             }
             queue.add(packet)   // saved on the phone and sent in the background; scanning goes on
+            // the next bin number only once this photo is really taken (a failed photo keeps its number)
+            if binName == name { binName = ContentView.nextName(name) }
         }
-        binName = ContentView.nextName(binName)
     }
 
     /// "صندوق 12" -> "صندوق 13"
@@ -544,7 +602,7 @@ struct ContentView: View {
 struct ShutterStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.92 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && !UIAccessibility.isReduceMotionEnabled ? 0.9 : 1)
+            .animation(.spring(response: 0.22, dampingFraction: 0.6), value: configuration.isPressed)
     }
 }
