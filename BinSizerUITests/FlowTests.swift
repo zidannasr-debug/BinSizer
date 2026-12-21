@@ -71,7 +71,10 @@ final class FlowTests: XCTestCase {
         XCTAssertTrue(app.switches["Spirit level (wait until the phone is flat)"].exists)
         XCTAssertTrue(app.switches["Guide the bin into the frame"].exists)
         let before = two.value as? String
-        two.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()      // the switch itself, at the row's end
+        // iOS 17+ nests the real switch inside the row; tap it, else tap the row's end
+        let knob = two.switches.firstMatch
+        if knob.exists { knob.tap() } else { two.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
+        if (two.value as? String) == before { two.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap() }
         XCTAssertNotEqual(two.value as? String, before, "the option didn't switch")
         shot(app, "settings-scanning-options")
     }
