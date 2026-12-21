@@ -39,29 +39,80 @@ jobs:
           mv yolo11s.mlpackage BinSizer/FruitDetector.mlpackage
           ls -la BinSizer/FruitDetector.mlpackage
 
-      # Fruit quality model (sound / defect type), trained on the PC from the Greefa sizer files
+      # Fruit quality model (sound / defect type): the phone copy (s) trained on the PC when it is there
       - name: Cache quality model
         id: qcache
         uses: actions/cache@v4
         with:
           path: BinSizer/QualityModel.mlpackage
-          key: quality-${{ hashFiles('models/quality.pt.part*') }}-v1
+          key: quality-${{ hashFiles('models/quality_s.pt', 'models/quality.pt.part*') }}-v2
 
       - uses: actions/setup-python@v5
-        if: steps.qcache.outputs.cache-hit != 'true' && hashFiles('models/quality.pt.part*') != ''
+        if: steps.qcache.outputs.cache-hit != 'true' && hashFiles('models/quality_s.pt', 'models/quality.pt.part*') != ''
         with:
           python-version: "3.11"
 
       - name: Make quality model (Core ML)
-        if: steps.qcache.outputs.cache-hit != 'true' && hashFiles('models/quality.pt.part*') != ''
+        if: steps.qcache.outputs.cache-hit != 'true' && hashFiles('models/quality_s.pt', 'models/quality.pt.part*') != ''
         continue-on-error: true
         run: |
-          cat models/quality.pt.part* > models/quality.pt
-          python -m pip install -q "torch==2.2.2" "torchvision==0.17.2" "numpy<2" "ultralytics" "coremltools==8.1"
+          if [ -f models/quality_s.pt ]; then cp models/quality_s.pt models/quality.pt; else cat models/quality.pt.part* > models/quality.pt; fi
+          python -m pip install -q "torch==2.2.2" "torchvision==0.17.2" "numpy<2" "ultralytics==8.3.40" "coremltools==8.1"
           python -c "from ultralytics import YOLO; print(YOLO('models/quality.pt').export(format='coreml', imgsz=224))"
           rm -rf BinSizer/QualityModel.mlpackage
           mv models/quality.mlpackage BinSizer/QualityModel.mlpackage
           ls -la BinSizer/QualityModel.mlpackage
+
+      # Phone analysis: outline of every fruit (FastSAM-s, the small brother of the PC's FastSAM-x)
+      - name: Cache fruit outline model
+        id: segcache
+        uses: actions/cache@v4
+        with:
+          path: BinSizer/FruitSegmenter.mlpackage
+          key: fruitsegmenter-fastsam-s-1024-v1
+
+      - uses: actions/setup-python@v5
+        if: steps.segcache.outputs.cache-hit != 'true'
+        with:
+          python-version: "3.11"
+
+      - name: Make fruit outline model (Core ML)
+        if: steps.segcache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        run: |
+          python -m pip install -q "torch==2.2.2" "torchvision==0.17.2" "numpy<2" "ultralytics==8.3.40" "coremltools==8.1"
+          python -c "from ultralytics import FastSAM; print(FastSAM('FastSAM-s.pt').export(format='coreml', imgsz=1024, half=True))"
+          rm -rf BinSizer/FruitSegmenter.mlpackage
+          mv FastSAM-s.mlpackage BinSizer/FruitSegmenter.mlpackage
+          ls -la BinSizer/FruitSegmenter.mlpackage
+
+      # Phone analysis: the phone copy (s) of the defect model trained on the PC from your marked photos
+      - name: Cache defect model
+        id: defcache
+        uses: actions/cache@v4
+        with:
+          path: BinSizer/DefectSegmenter.mlpackage
+          key: defects-${{ hashFiles('models/defects_s.pt.part*') }}-v1
+
+      - uses: actions/setup-python@v5
+        if: steps.defcache.outputs.cache-hit != 'true' && hashFiles('models/defects_s.pt.part*') != ''
+        with:
+          python-version: "3.11"
+
+      - name: Make defect model (Core ML)
+        if: steps.defcache.outputs.cache-hit != 'true' && hashFiles('models/defects_s.pt.part*') != ''
+        continue-on-error: true
+        run: |
+          python -m pip install -q "torch==2.2.2" "torchvision==0.17.2" "numpy<2" "ultralytics==8.3.40" "coremltools==8.1"
+          cat models/defects_s.pt.part* > models/defects_s.pt
+          python -c "from ultralytics import YOLO; print(YOLO('models/defects_s.pt').export(format='coreml', imgsz=960, half=True))"
+          rm -rf BinSizer/DefectSegmenter.mlpackage
+          mv models/defects_s.mlpackage BinSizer/DefectSegmenter.mlpackage
+          ls -la BinSizer/DefectSegmenter.mlpackage
+
+      - name: Defect names for the phone
+        run: |
+          if [ -f models/defects_s_names.json ] && [ -d BinSizer/DefectSegmenter.mlpackage ]; then cp models/defects_s_names.json BinSizer/DefectNames.json; fi
 
       - name: Install XcodeGen
         run: |
@@ -112,14 +163,20 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: BinSizer/QualityModel.mlpackage
-          key: quality-${{ hashFiles('models/quality.pt.part*') }}-v1
+          key: quality-${{ hashFiles('models/quality_s.pt', 'models/quality.pt.part*') }}-v2
+
+      - name: Restore phone analysis models
+        uses: actions/cache/restore@v4
+        with:
+          path: BinSizer/FruitSegmenter.mlpackage
+          key: fruitsegmenter-fastsam-s-1024-v1
 
       - name: Generate Xcode project
         run: |
           python3 - <<'PY'
           import os, re
           s = open('project.yml').read()
-          for m in ('FruitDetector', 'QualityModel'):
+          for m in ('FruitDetector', 'QualityModel', 'FruitSegmenter', 'DefectSegmenter'):
               if not os.path.isdir(f'BinSizer/{m}.mlpackage'):
                   print('not in cache, left out of the test build:', m)
                   s = re.sub(r"      - path: BinSizer/%s\.mlpackage\n(        .*\n)+" % m, "", s)
