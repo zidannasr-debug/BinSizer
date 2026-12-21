@@ -144,4 +144,105 @@ final class LogicTests: XCTestCase {
         XCTAssertLessThanOrEqual(max(small!.size.width, small!.size.height), 500)
         XCTAssertNil(ImageStore.downsample(Data("no picture".utf8), maxPixel: 500))
     }
+
+    // MARK: bin frame guidance
+
+    private func cluster(cx: Double, cy: Double, spread: Double, n: Int = 12) -> [LiveFruit] {
+        (0..<n).map { i in
+            let a = Double(i) / Double(n) * 2 * .pi
+            let x = cx + cos(a) * spread, y = cy + sin(a) * spread
+            return LiveFruit(rect: CGRect(x: x - 0.02, y: y - 0.02, width: 0.04, height: 0.04), dmm: 70)
+        }
+    }
+
+    func testFrameHint() {
+        XCTAssertEqual(FrameHint.from(cluster(cx: 0.5, cy: 0.5, spread: 0.35)), .ok)
+        XCTAssertEqual(FrameHint.from(cluster(cx: 0.25, cy: 0.5, spread: 0.2)), .left)
+        XCTAssertEqual(FrameHint.from(cluster(cx: 0.75, cy: 0.5, spread: 0.2)), .right)
+        XCTAssertEqual(FrameHint.from(cluster(cx: 0.5, cy: 0.25, spread: 0.2)), .up)
+        XCTAssertEqual(FrameHint.from(cluster(cx: 0.5, cy: 0.75, spread: 0.2)), .down)
+        XCTAssertEqual(FrameHint.from(cluster(cx: 0.5, cy: 0.5, spread: 0.1)), .closer)
+        XCTAssertEqual(FrameHint.from(cluster(cx: 0.1, cy: 0.1, spread: 0.05, n: 3)), .ok)   // too few to judge
+    }
+
+    func testLevelWithoutSensorDoesNotBlock() {
+        XCTAssertTrue(LevelMeter().level)
+    }
+
+    // MARK: phone analysis maths
+
+    func testLetterbox() throws {
+        let img = UIGraphicsImageRenderer(size: CGSize(width: 400, height: 300), format: {
+            let f = UIGraphicsImageRendererFormat(); f.scale = 1; return f
+        }()).image { ctx in UIColor.white.setFill(); ctx.fill(CGRect(x: 0, y: 0, width: 400, height: 300)) }
+        let (sq, scale) = try XCTUnwrap(letterbox(try XCTUnwrap(img.cgImage), size: 128))
+        XCTAssertEqual(sq.width, 128)
+        XCTAssertEqual(sq.height, 128)
+        XCTAssertEqual(scale, 0.32, accuracy: 1e-9)
+    }
+
+    func testIoU() {
+        XCTAssertEqual(SegModel.iou(CGRect(x: 0, y: 0, width: 10, height: 10), CGRect(x: 0, y: 0, width: 10, height: 10)), 1, accuracy: 1e-6)
+        XCTAssertEqual(SegModel.iou(CGRect(x: 0, y: 0, width: 10, height: 10), CGRect(x: 20, y: 20, width: 5, height: 5)), 0)
+        XCTAssertEqual(SegModel.iou(CGRect(x: 0, y: 0, width: 10, height: 10), CGRect(x: 5, y: 0, width: 10, height: 10)), 50.0 / 150.0, accuracy: 1e-6)
+    }
+
+    /// A round mask made from the prototype maps gives back its size and a round ellipse.
+    func testMaskShapeOfACircle() throws {
+        let ph = 32, pw = 32, input = 128           // protos at 1/4 of the input, like YOLO
+        var protos = [Float](repeating: 0, count: 32 * ph * pw)
+        let c = 16.0, r = 6.0                       // proto pixels -> radius 24 input pixels
+        for y in 0..<ph {
+            for x in 0..<pw {
+                protos[y * pw + x] = Float(r - hypot(Double(x) + 0.5 - c, Double(y) + 0.5 - c))   // > 0 inside
+            }
+        }
+        var coeff = [Float](repeating: 0, count: 32); coeff[0] = 1
+        let det = SegModel.Det(box: CGRect(x: 30, y: 30, width: 68, height: 68), score: 0.9, cls: 0, coeff: coeff)
+        let out = SegModel.Output(dets: [det], protos: protos, ph: ph, pw: pw)
+        let s = try XCTUnwrap(SegModel.shape(det, out, inputSize: input))
+        XCTAssertEqual(s.cx, 64, accuracy: 1.5)
+        XCTAssertEqual(s.cy, 64, accuracy: 1.5)
+        XCTAssertEqual(s.a, 24, accuracy: 2.0)
+        XCTAssertEqual(s.b, 24, accuracy: 2.0)
+        XCTAssertEqual(s.area, .pi * 24 * 24, accuracy: .pi * 24 * 24 * 0.1)
+    }
+
+    func testTopDepthIsTheNearQuarter() {
+        let w = 20, h = 10
+        var d = [Float](repeating: 0.8, count: w * h)
+        d[5 * w + 10] = 0.6                         // the top of the fruit, nearer
+        d[5 * w + 11] = 0.6
+        let z = DeviceAnalyzer.topDepth(d, w, h, u: 0.5, v: 0.5, r: 0.05)
+        XCTAssertNotNil(z)
+        XCTAssertLessThanOrEqual(z!, 0.8)
+        XCTAssertNil(DeviceAnalyzer.topDepth([Float](repeating: 0, count: w * h), w, h, u: 0.5, v: 0.5, r: 0.05))
+    }
+
+    func testDeviceResultFigures() {
+        let fr = [
+            DeviceFruit(id: 1, x: 0.5, y: 0.5, a: 0.05, b: 0.05, angle: 0, full: true, dmm: 60),
+            DeviceFruit(id: 2, x: 0.3, y: 0.5, a: 0.05, b: 0.05, angle: 0, full: true, dmm: 70, defects: ["Decay"]),
+            DeviceFruit(id: 3, x: 0.7, y: 0.5, a: 0.05, b: 0.05, angle: 0, full: false, dmm: 0),
+        ]
+        let r = DeviceResult(time: Date(), bin: "B1", lot: "L", crop: "برتقال", fruits: fr, distanceCM: 70, ms: 400,
+                             hasDefectModel: true, hasQualityModel: false)
+        XCTAssertEqual(r.count, 3)
+        XCTAssertEqual(r.measured, 2)
+        XCTAssertEqual(r.mean, 65, accuracy: 1e-9)
+        XCTAssertEqual(r.std, 5, accuracy: 1e-9)
+        XCTAssertEqual(r.defectivePct, 50, accuracy: 1e-9)
+        XCTAssertEqual(r.sizeClasses.reduce(0) { $0 + $1.n }, 2)
+        XCTAssertEqual(r.defectCounts.first?.name, "Decay")
+        // saved and read back
+        let back = try? JSONDecoder().decode(DeviceResult.self, from: JSONEncoder().encode(r))
+        XCTAssertEqual(back?.fruits.count, 3)
+    }
+
+    func testPhoneLabelsDecode() throws {
+        let json = #"{"ok": true, "boxes": [{"k": "rot", "x": 0.1, "y": 0.1, "w": 0.1, "h": 0.1, "poly": [[0.1,0.1],[0.2,0.1],[0.2,0.2]]}], "defects": [{"key": "rot", "name": "عفن", "color": "#c33"}]}"#
+        let l = try JSONDecoder().decode(PhoneLabels.self, from: Data(json.utf8))
+        XCTAssertEqual(l.boxes?.count, 1)
+        XCTAssertEqual(l.defects?.first?.name, "عفن")
+    }
 }
