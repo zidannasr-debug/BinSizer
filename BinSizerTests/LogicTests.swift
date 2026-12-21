@@ -245,4 +245,16 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(l.boxes?.count, 1)
         XCTAssertEqual(l.defects?.first?.name, "عفن")
     }
+
+    func testClassifierReadsScores() {
+        let names = ["creasing", "cuts", "decay", "good", "removed_stem"]
+        let p = Classifier.best([0.05, 0.05, 0.1, 0.7, 0.1], names: names)
+        XCTAssertEqual(p?.0, "good")
+        XCTAssertEqual(Double(p?.1 ?? 0), 0.7, accuracy: 1e-5)
+        let l = Classifier.best([1, 5, 2, 0, 0], names: names)       // raw scores -> softmax
+        XCTAssertEqual(l?.0, "cuts")
+        XCTAssertGreaterThan(l?.1 ?? 0, 0.9)
+        XCTAssertNil(Classifier.best([], names: names))
+        XCTAssertEqual(Classifier.best([0.2, 0.8], names: [])?.0, "1")
+    }
 }
