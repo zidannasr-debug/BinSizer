@@ -6,7 +6,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "3.0"
+    MARKETING_VERSION: "3.1"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGNING_ALLOWED: "NO"
     CODE_SIGNING_REQUIRED: "NO"
@@ -22,11 +22,23 @@ targets:
           - "FruitDetector.mlpackage/**"
           - "QualityModel.mlpackage"
           - "QualityModel.mlpackage/**"
+          - "FruitSegmenter.mlpackage"
+          - "FruitSegmenter.mlpackage/**"
+          - "DefectSegmenter.mlpackage"
+          - "DefectSegmenter.mlpackage/**"
       - path: BinSizer/FruitDetector.mlpackage
         type: file
         buildPhase: sources
         optional: true
       - path: BinSizer/QualityModel.mlpackage
+        type: file
+        buildPhase: sources
+        optional: true
+      - path: BinSizer/FruitSegmenter.mlpackage
+        type: file
+        buildPhase: sources
+        optional: true
+      - path: BinSizer/DefectSegmenter.mlpackage
         type: file
         buildPhase: sources
         optional: true
