@@ -27,17 +27,18 @@ final class LiveQuality: ObservableObject {
     private var pcFailedAt = 0.0
     private let ctx = CIContext(options: [.useSoftwareRenderer: false])
     private var request: VNCoreMLRequest?
+    private var classNames: [String] = []
 
     init() {
-        // The model built into the app was trained on sizer pictures only and misjudges iPhone pictures,
-        // so for now Live Check asks the PC (newest model, trained on iPhone reviews) and nothing else.
-        if UserDefaults.standard.bool(forKey: "useBuiltInQualityModel"),
-           let url = Bundle.main.url(forResource: "QualityModel", withExtension: "mlmodelc"),
+        // The phone copy (s) of the quality model, trained on the PC from the fruits reviewed on the iPhone.
+        // Live Check still asks the PC first (its big model is better) and uses this one when the PC is not there.
+        if let url = Bundle.main.url(forResource: "QualityModel", withExtension: "mlmodelc"),
            let ml = try? MLModel(contentsOf: url, configuration: MLModelConfiguration()),
            let vm = try? VNCoreMLModel(for: ml) {
             let r = VNCoreMLRequest(model: vm)
             r.imageCropAndScaleOption = .scaleFill
             request = r
+            classNames = Classifier.names(ml)
         }
         available = request != nil || !(UserDefaults.standard.string(forKey: "host") ?? "").isEmpty
     }
@@ -160,8 +161,8 @@ final class LiveQuality: ObservableObject {
         for (c, cg) in crops {
             let h = VNImageRequestHandler(cgImage: cg, options: [:])
             try? h.perform([req])
-            if let top = (req.results as? [VNClassificationObservation])?.first {
-                out.append(QualityVerdict(center: c, key: top.identifier, name: LiveQuality.displayName(top.identifier), conf: Double(top.confidence)))
+            if let top = Classifier.top(req, names: classNames) {
+                out.append(QualityVerdict(center: c, key: top.0, name: LiveQuality.displayName(top.0), conf: Double(top.1)))
             }
         }
         return out

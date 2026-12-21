@@ -71,6 +71,46 @@ struct DeviceResult: Identifiable, Codable {
 
 // MARK: models
 
+/// Reads a classification model's answer. YOLO classifiers exported to CoreML give a plain list of scores
+/// (not Apple's classifier type), with the class names kept in the model's metadata.
+enum Classifier {
+    static func names(_ ml: MLModel) -> [String] {
+        let meta = ml.modelDescription.metadata[.creatorDefinedKey] as? [String: String] ?? [:]
+        guard let s = meta["names"] else { return [] }
+        // "{0: 'creasing', 1: 'cuts', ...}"
+        var out: [Int: String] = [:]
+        let rx = try? NSRegularExpression(pattern: #"(\d+)\s*:\s*'([^']*)'"#)
+        for m in rx?.matches(in: s, range: NSRange(s.startIndex..., in: s)) ?? [] {
+            if let a = Range(m.range(at: 1), in: s), let b = Range(m.range(at: 2), in: s), let i = Int(s[a]) { out[i] = String(s[b]) }
+        }
+        return (0..<(out.keys.max().map { $0 + 1 } ?? 0)).map { out[$0] ?? "\($0)" }
+    }
+
+    /// (class name, confidence) of the best class, or nil.
+    static func top(_ req: VNCoreMLRequest, names: [String]) -> (String, Float)? {
+        if let c = (req.results as? [VNClassificationObservation])?.first { return (c.identifier, c.confidence) }
+        guard let arr = (req.results as? [VNCoreMLFeatureValueObservation])?.first?.featureValue.multiArrayValue else { return nil }
+        let v = MLShapedArray<Float>(converting: arr).scalars
+        guard !v.isEmpty else { return nil }
+        return best(v, names: names)
+    }
+
+    static func best(_ scores: [Float], names: [String]) -> (String, Float)? {
+        guard !scores.isEmpty else { return nil }
+        var p = scores
+        let sum = p.reduce(0, +)
+        // already probabilities when they lie in 0...1 and add up to 1; otherwise turn them into some
+        if !(p.allSatisfy { $0 >= 0 && $0 <= 1 } && abs(sum - 1) < 0.02) {
+            let mx = p.max() ?? 0
+            p = p.map { exp($0 - mx) }
+            let t = p.reduce(0, +)
+            p = p.map { $0 / t }
+        }
+        guard let i = p.indices.max(by: { p[$0] < p[$1] }) else { return nil }
+        return (i < names.count ? names[i] : "\(i)", p[i])
+    }
+}
+
 /// A YOLO segmentation model exported to CoreML (no NMS inside): outputs [1, 4+classes+32, N] and [1, 32, H/4, W/4].
 final class SegModel {
     let model: MLModel
@@ -224,12 +264,14 @@ final class DeviceAnalyzer {
     private let queue = DispatchQueue(label: "gsort.device-analysis", qos: .userInitiated)
     private lazy var fruitModel = SegModel("FruitSegmenter")
     private lazy var defectModel = SegModel("DefectSegmenter")
+    private var qualityNames: [String] = []
     private lazy var qualityRequest: VNCoreMLRequest? = {
         guard let url = Bundle.main.url(forResource: "QualityModel", withExtension: "mlmodelc"),
               let ml = try? MLModel(contentsOf: url, configuration: MLModelConfiguration()),
               let vm = try? VNCoreMLModel(for: ml) else { return nil }
         let r = VNCoreMLRequest(model: vm)
         r.imageCropAndScaleOption = .centerCrop
+        qualityNames = Classifier.names(ml)
         return r
     }()
     /// class number -> defect name, saved with the defect model
@@ -339,8 +381,8 @@ final class DeviceAnalyzer {
                     .intersection(CGRect(x: 0, y: 0, width: W, height: H))
                 guard rect.width > 8, let cg = img.cropping(to: rect) else { continue }
                 try? VNImageRequestHandler(cgImage: cg, orientation: .right, options: [:]).perform([qr])
-                if let top = (qr.results as? [VNClassificationObservation])?.first, top.confidence > 0.4 {
-                    fruits[j].quality = top.identifier
+                if let top = Classifier.top(qr, names: qualityNames), top.1 > 0.4 {
+                    fruits[j].quality = top.0
                 }
             }
         }
