@@ -45,18 +45,18 @@ jobs:
         uses: actions/cache@v4
         with:
           path: BinSizer/QualityModel.mlpackage
-          key: quality-${{ hashFiles('models/quality_s.pt', 'models/quality.pt.part*') }}-v2
+          key: quality-${{ hashFiles('models/quality_s.pt.part*', 'models/quality.pt.part*') }}-v2
 
       - uses: actions/setup-python@v5
-        if: steps.qcache.outputs.cache-hit != 'true' && hashFiles('models/quality_s.pt', 'models/quality.pt.part*') != ''
+        if: steps.qcache.outputs.cache-hit != 'true' && hashFiles('models/quality_s.pt.part*', 'models/quality.pt.part*') != ''
         with:
           python-version: "3.11"
 
       - name: Make quality model (Core ML)
-        if: steps.qcache.outputs.cache-hit != 'true' && hashFiles('models/quality_s.pt', 'models/quality.pt.part*') != ''
+        if: steps.qcache.outputs.cache-hit != 'true' && hashFiles('models/quality_s.pt.part*', 'models/quality.pt.part*') != ''
         continue-on-error: true
         run: |
-          if [ -f models/quality_s.pt ]; then cp models/quality_s.pt models/quality.pt; else cat models/quality.pt.part* > models/quality.pt; fi
+          if ls models/quality_s.pt.part* >/dev/null 2>&1; then cat models/quality_s.pt.part* > models/quality.pt; else cat models/quality.pt.part* > models/quality.pt; fi
           python -m pip install -q "torch==2.2.2" "torchvision==0.17.2" "numpy<2" "ultralytics==8.3.40" "coremltools==8.1"
           python -c "from ultralytics import YOLO; print(YOLO('models/quality.pt').export(format='coreml', imgsz=224))"
           rm -rf BinSizer/QualityModel.mlpackage
@@ -163,7 +163,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: BinSizer/QualityModel.mlpackage
-          key: quality-${{ hashFiles('models/quality_s.pt', 'models/quality.pt.part*') }}-v2
+          key: quality-${{ hashFiles('models/quality_s.pt.part*', 'models/quality.pt.part*') }}-v2
 
       - name: Restore phone analysis models
         uses: actions/cache/restore@v4
