@@ -240,7 +240,7 @@ final class LogicTests: XCTestCase {
     }
 
     func testPhoneLabelsDecode() throws {
-        let json = #"{"ok": true, "boxes": [{"k": "rot", "x": 0.1, "y": 0.1, "w": 0.1, "h": 0.1, "poly": [[0.1,0.1],[0.2,0.1],[0.2,0.2]]}], "defects": [{"key": "rot", "name": "عفن", "color": "#c33"}]}"#
+        let json = ##"{"ok": true, "boxes": [{"k": "rot", "x": 0.1, "y": 0.1, "w": 0.1, "h": 0.1, "poly": [[0.1,0.1],[0.2,0.1],[0.2,0.2]]}], "defects": [{"key": "rot", "name": "عفن", "color": "#c33"}]}"##
         let l = try JSONDecoder().decode(PhoneLabels.self, from: Data(json.utf8))
         XCTAssertEqual(l.boxes?.count, 1)
         XCTAssertEqual(l.defects?.first?.name, "عفن")
