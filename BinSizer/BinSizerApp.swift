@@ -102,11 +102,31 @@ struct ContentView: View {
     /// while the camera runs), so the 0.3 s tick kept restarting and auto-capture could fire late or not at all
     @State private var tick = Timer.publish(every: 0.3, on: .main, in: .common).autoconnect()
     @State private var armed = true          // auto capture waits until the phone moves to the next bin
+    @StateObject private var level = LevelMeter()
+    @AppStorage("useLevel") private var useLevel = true
+    @AppStorage("frameHints") private var frameHints = true
+    @AppStorage("twoPhotos") private var twoPhotos = false
+    @AppStorage("deviceAnalysis") private var deviceAnalysis = true
+    @AppStorage("phoneSizeFactor") private var phoneFactor: Double = 1.0
+    /// two photos per bin: set after the first one, until the second is taken (or skipped)
+    @State private var pairGroup: String? = nil
+    @State private var pairName = ""
+    @ObservedObject private var deviceResults = DeviceResults.shared
+    @State private var showCard = false
+    @State private var cardToken = 0
+    @State private var openResult: DeviceResult? = nil
+
+    /// where the bin sits in the frame (bin mode only, from the fruit the phone sees)
+    private var frameHint: FrameHint { mode == .bin && frameHints ? FrameHint.from(live.fruits) : .ok }
 
     /// The first thing that is not right yet, or nil when the photo will be good.
     private var problem: String? {
         if range != .good { return range.hint }
         if ar.tilted { return tr("خلّي الموبايل موازي للصندوق (بصّ لتحت عليه)", "Hold the phone flat above the bin") }
+        if useLevel && !level.level {
+            return String(format: tr("عدّل ميل الموبايل (مايل %.0f°)", "Level the phone (tilted %.0f°)"), level.tilt)
+        }
+        if frameHint != .ok { return frameHint.text }
         if ar.dark { return tr("النور ضعيف، قرّب من مكان منوّر", "Too dark, move to better light") }
         if ar.moving { return tr("ثبّت الموبايل", "Hold the phone still") }
         return nil
@@ -139,6 +159,10 @@ struct ContentView: View {
                     .padding(.bottom, 230)
                     .animation(.easeInOut(duration: 0.25), value: guideColor)
                     .allowsHitTesting(false)
+                if useLevel && level.available && ar.supported {
+                    LevelBubble(level: level)
+                        .padding(.top, 130).padding(.bottom, 230)
+                }
             } else if mode == .live {
                 LiveOverlay(fruits: live.fruits, crop: Crops.named(crop), quality: quality)
                     .ignoresSafeArea()
@@ -150,6 +174,19 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 topBar
                 Spacer()
+                if mode == .bin {
+                    VStack(spacing: 8) {
+                        if pairGroup != nil { pairBanner.transition(.move(edge: .bottom).combined(with: .opacity)) }
+                        if showCard, let r = deviceResults.latest {
+                            DeviceResultCard(r: r) { openResult = r }
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+                    .motion(value: pairGroup)
+                    .motion(value: showCard)
+                }
                 Group {
                     if mode == .bin { bottomBar } else if mode == .live { liveBar } else { calibBar }
                 }
@@ -165,26 +202,19 @@ struct ContentView: View {
         .onAppear {
             visible = true
             ar.start()
+            if useLevel { level.start() }
             live.crop = Crops.named(crop)
             live.sizeFactor = sizeFactor
-            let q = quality
-            live.onResult = { pixel, fruits in q.tick(pixel: pixel, fruits: fruits) }
+            route(mode)
             if host.isEmpty { showSettings = true }
         }
         .onChange(of: mode) { _, m in
             Haptics.select()
-            if m == .live {
-                let det = live
-                ar.onFrame = { frame in det.process(frame) }
-            } else if m == .calib {
-                balls.reset()
-                let bf = balls
-                ar.onFrame = { frame in bf.process(frame) }
-            } else {
-                ar.onFrame = nil
-                live.frozen = false
-            }
+            route(m)
         }
+        .onChange(of: useLevel) { _, on in if on { level.start() } else { level.stop() } }
+        .onChange(of: frameHints) { _, _ in route(mode) }
+        .sheet(item: $openResult) { r in DeviceResultView(selected: r).appLanguage() }
         .onChange(of: calibRequest) { _, v in if v { calibRequest = false; mode = .calib } }
         .onAppear { if calibRequest { calibRequest = false; mode = .calib } }
         .sheet(isPresented: Binding(get: { calibResult != nil }, set: { if !$0 { calibResult = nil } })) {
@@ -197,7 +227,7 @@ struct ContentView: View {
         .onChange(of: sizeFactor) { _, f in live.sizeFactor = f }
         .sheet(isPresented: $calibrating) { SizeCalibrationView(reading: middleReading, factor: $sizeFactor) }
         .onReceive(tick) { _ in autoTick() }
-        .onDisappear { visible = false; ar.pause() }
+        .onDisappear { visible = false; ar.pause(); level.stop() }
         .sheet(isPresented: $showSettings) {
             SettingsView(host: $host, crop: $crop, onCalibrate: { showSettings = false; mode = .calib })
                 .appLanguage()
@@ -567,23 +597,96 @@ struct ContentView: View {
         if host.isEmpty { showSettings = true; return }
         guard let lot = lots.current else { showLots = true; return }
         binFocused = false
-        let name = binName
+        let second = twoPhotos && pairGroup != nil
+        let group: String? = twoPhotos ? (pairGroup ?? UUID().uuidString) : nil
+        let name = second ? pairName : binName
+        var extra: [String: Any] = ["lot": lot.code, "farm": lot.farm, "lang": AppPrefs.lang]
+        if level.available { extra["tilt_deg"] = (level.tilt * 10).rounded() / 10 }
+        if let group { extra["group"] = group; extra["part"] = second ? 2 : 1 }
         Haptics.shutter()
         animate(.easeOut(duration: 0.08)) { sentFlash = true }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
             animate(.easeIn(duration: 0.2)) { sentFlash = false }
         }
-        ar.captureHighRes(bin: name, crop: crop,
-                          extra: ["lot": lot.code, "farm": lot.farm, "lang": AppPrefs.lang]) { packet in
+        ar.captureHighRes(bin: name, crop: crop, extra: extra) { packet in
             guard let packet else {
                 Haptics.error()
                 errorText = tr("الكاميرا لسه بتجهز. استنى ثانية وجرّب تاني.", "The camera is still starting. Wait a second and try again.")
                 return
             }
             queue.add(packet)   // saved on the phone and sent in the background; scanning goes on
-            // the next bin number only once this photo is really taken (a failed photo keeps its number)
-            if binName == name { binName = ContentView.nextName(name) }
+            if deviceAnalysis && DeviceAnalyzer.available { analyzeOnPhone(packet) }
+            if let group, !second {
+                // first of two photos: same bin, wait for the shake and the second photo
+                pairGroup = group
+                pairName = name
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { if pairGroup == group { armed = true } }
+            } else {
+                pairGroup = nil
+                // the next bin number only once this photo is really taken (a failed photo keeps its number)
+                if binName == name { binName = ContentView.nextName(name) }
+            }
         }
+    }
+
+    /// Which part of the app gets the camera frames in each mode.
+    private func route(_ m: AppMode) {
+        let q = quality
+        if m == .live {
+            let det = live
+            live.onResult = { pixel, fruits in q.tick(pixel: pixel, fruits: fruits) }
+            ar.onFrame = { frame in det.process(frame) }
+        } else if m == .calib {
+            balls.reset()
+            let bf = balls
+            live.onResult = nil
+            ar.onFrame = { frame in bf.process(frame) }
+        } else {
+            live.frozen = false
+            live.onResult = nil          // no quality check while scanning bins
+            if frameHints {
+                let det = live
+                ar.onFrame = { frame in det.process(frame) }     // only to see where the fruit is in the frame
+            } else {
+                ar.onFrame = nil
+                live.fruits = []
+            }
+        }
+    }
+
+    private func analyzeOnPhone(_ packet: CapturePacket) {
+        DeviceAnalyzer.shared.analyze(packet, factor: phoneFactor) { r, small in
+            guard let r else { return }
+            deviceResults.add(r, smallPhoto: small)
+            cardToken += 1
+            let token = cardToken
+            animate { showCard = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15) { if cardToken == token { animate { showCard = false } } }
+        }
+    }
+
+    private var pairBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 16, weight: .semibold)).foregroundStyle(DS.camWarn)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(tr("هز الصندوق وصوّر الصورة التانية", "Shake the bin and take the second photo")).font(.subheadline.weight(.semibold))
+                Text(tr("صورة 2 من 2 · ", "Photo 2 of 2 · ") + pairName).font(.caption).foregroundStyle(.white.opacity(0.7))
+            }
+            Spacer(minLength: 0)
+            Button(tr("تخطي", "Skip")) {
+                Haptics.tap()
+                animate {
+                    pairGroup = nil
+                    if binName == pairName { binName = ContentView.nextName(pairName) }
+                }
+            }
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(Color.white.opacity(0.16), in: Capsule())
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .glass(radius: 14)
     }
 
     /// "صندوق 12" -> "صندوق 13"

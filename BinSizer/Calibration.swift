@@ -205,6 +205,8 @@ struct CalibResultView: View {
     @State private var saving = false
     @State private var done: String? = nil
     @State private var applied = false
+    /// the phone's own bin analysis uses the same correction as the PC
+    @AppStorage("phoneSizeFactor") private var phoneFactor: Double = 1.0
 
     private var newLive: Double? {
         guard let r = liveRaw, r > 0 else { return nil }
@@ -294,6 +296,7 @@ struct CalibResultView: View {
         saving = true
         let ok = await CalibAPI.apply(f, host: host)
         if ok, let nl = newLive { liveFactor = nl }
+        if ok { phoneFactor = f }
         saving = false
         if ok { Haptics.success() } else { Haptics.error() }
         animate {

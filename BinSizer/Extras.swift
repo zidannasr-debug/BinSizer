@@ -495,6 +495,8 @@ struct FruitMarks: View {
     @Binding var hidden: Set<Int>
     var sizesOff: Bool = false
     var interactive: Bool = true
+    /// when set, tapping a fruit picks it (for marking a defect) instead of hiding it
+    var onPick: ((FruitRow) -> Void)? = nil
     let onTapEmpty: () -> Void
 
     var body: some View {
@@ -526,7 +528,10 @@ struct FruitMarks: View {
                 bestD = dd
             }
         }
-        if let n = best {
+        if let n = best, let onPick, let f = fruits.first(where: { $0.n == n }) {
+            Haptics.tap()
+            onPick(f)
+        } else if let n = best {
             animate(DS.quick) {
                 if hidden.contains(n) { hidden.remove(n) } else { hidden.insert(n) }
             }

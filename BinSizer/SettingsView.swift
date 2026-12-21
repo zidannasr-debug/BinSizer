@@ -26,6 +26,10 @@ struct SettingsView: View {
     @State private var testing = false
     @AppStorage("lang") private var lang: String = AppPrefs.lang
     @AppStorage("appearance") private var appearance: String = Appearance.system.rawValue
+    @AppStorage("twoPhotos") private var twoPhotos = false
+    @AppStorage("deviceAnalysis") private var deviceAnalysis = true
+    @AppStorage("useLevel") private var useLevel = true
+    @AppStorage("frameHints") private var frameHints = true
 
     var body: some View {
         NavigationStack {
@@ -103,8 +107,19 @@ struct SettingsView: View {
                     } label: {
                         Label(tr("جدول المقاسات (الوزن والـ Count)", "Size table (weight and count)"), systemImage: "tablecells")
                     }
+                    Toggle(tr("ميزان مية (يستنى الموبايل يبقى مستوي)", "Spirit level (wait until the phone is flat)"), isOn: $useLevel)
+                    Toggle(tr("إرشاد مكان الصندوق في الإطار", "Guide the bin into the frame"), isOn: $frameHints)
+                    Toggle(tr("صورتين لكل صندوق (هز الصندوق بينهم)", "Two photos per bin (shake the bin between them)"), isOn: $twoPhotos)
+                    Toggle(tr("تحليل على الموبايل كمان", "Also analyse on the phone"), isOn: $deviceAnalysis)
+                        .disabled(!DeviceAnalyzer.available)
                 } header: {
                     Text(tr("التصوير", "Scanning"))
+                } footer: {
+                    Text(DeviceAnalyzer.available
+                         ? tr("الصورة التانية بتزوّد عدد الحبات المقاسة وبتبيّن اللي كان تحت، والاتنين بيتحسبوا صندوق واحد. التحليل على الموبايل بيدّي نتيجة مبدئية في ثواني حتى من غير كمبيوتر، والكمبيوتر بيدّي النهائية.",
+                              "The second photo measures more fruit and shows what was underneath; both count as one bin. Phone analysis gives a first result in seconds even without the PC; the PC gives the final one.")
+                         : tr("الصورة التانية بتزوّد عدد الحبات المقاسة وبتبيّن اللي كان تحت، والاتنين بيتحسبوا صندوق واحد. موديلات التحليل على الموبايل مش في النسخة دي من التطبيق.",
+                              "The second photo measures more fruit and shows what was underneath; both count as one bin. The phone analysis models are not in this version of the app."))
                 }
 
                 Section {

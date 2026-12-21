@@ -677,6 +677,8 @@ struct BinDetailView: View {
     @State private var hideAllMarks = false
     @State private var classes: [QualityClass] = []
     @State private var saving = false
+    @State private var markMode = false
+    @State private var marking: FruitRow? = nil
 
     var body: some View {
         ScrollView {
@@ -686,7 +688,8 @@ struct BinDetailView: View {
                         .overlay { if let m = meta { DefectMarks(fruits: m.fruits, colors: m.defect_colors ?? [:], hidden: hiddenDefects, hideAll: hideAllMarks) } }
                         .overlay {
                             if let m = meta {
-                                FruitMarks(fruits: m.fruits, hidden: $hiddenFruits, sizesOff: hideSizes) { zoom = true }
+                                FruitMarks(fruits: m.fruits, hidden: $hiddenFruits, sizesOff: hideSizes,
+                                           onPick: markMode ? { marking = $0 } : nil) { zoom = true }
                             }
                         }
                 } placeholder: {
@@ -711,8 +714,18 @@ struct BinDetailView: View {
                                  systemImage: hideSizes ? "ruler" : "eye.slash", on: hideSizes)
                         }
                         .buttonStyle(PressableStyle(scale: 0.94))
+                        Button {
+                            Haptics.select()
+                            animate(DS.quick) { markMode.toggle() }
+                        } label: {
+                            Pill(title: tr("علّم عيب", "Mark defect"), systemImage: "pencil.tip.crop.circle", on: markMode)
+                        }
+                        .buttonStyle(PressableStyle(scale: 0.94))
+                        .accessibilityHint(tr("بعدها دوس على الحباية وارسم العيب بصباعك", "Then tap a fruit and draw the defect with your finger"))
                         Spacer()
-                        Text(tr("دوس على الحباية تخفيها", "Tap a fruit to hide it")).font(.caption2).foregroundStyle(.secondary)
+                        Text(markMode ? tr("دوس على الحباية اللي فيها العيب", "Tap the fruit with the defect")
+                                      : tr("دوس على الحباية تخفيها", "Tap a fruit to hide it"))
+                            .font(.caption2).foregroundStyle(markMode ? DS.green : .secondary)
                     }
                 }
                 if let m = meta {
@@ -783,6 +796,9 @@ struct BinDetailView: View {
             }
         }
         .motion(DS.quick, value: saving)
+        .fullScreenCover(item: $marking) { f in
+            DefectDrawView(cid: id, fruit: f) { Task { await load() } }.appLanguage()
+        }
         .alert(tr("مقدرتش أحفظ", "Not saved"), isPresented: Binding(get: { corrError != nil }, set: { if !$0 { corrError = nil } })) {
             Button(tr("حسناً", "OK"), role: .cancel) {}
         } message: { Text(corrError ?? "") }
