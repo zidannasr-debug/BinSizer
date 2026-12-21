@@ -60,4 +60,19 @@ final class FlowTests: XCTestCase {
         XCTAssertTrue(fail.waitForExistence(timeout: 15), "no failure message after the connection test")
         shot(app, "settings-connection-failed")
     }
+
+    /// Settings: the new scanning options are there and can be switched.
+    func testScanningOptions() {
+        let app = launch(lang: "en", look: "light", host: "")
+        app.tabBars.firstMatch.buttons.element(boundBy: 3).tap()
+        let two = app.switches["Two photos per bin (shake the bin between them)"]
+        if !two.waitForExistence(timeout: 5) { app.swipeUp() }
+        XCTAssertTrue(two.waitForExistence(timeout: 5), "two photos option missing")
+        XCTAssertTrue(app.switches["Spirit level (wait until the phone is flat)"].exists)
+        XCTAssertTrue(app.switches["Guide the bin into the frame"].exists)
+        let before = two.value as? String
+        two.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()      // the switch itself, at the row's end
+        XCTAssertNotEqual(two.value as? String, before, "the option didn't switch")
+        shot(app, "settings-scanning-options")
+    }
 }
