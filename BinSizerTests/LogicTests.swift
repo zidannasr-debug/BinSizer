@@ -215,7 +215,7 @@ final class LogicTests: XCTestCase {
         d[5 * w + 11] = 0.6
         let z = DeviceAnalyzer.topDepth(d, w, h, u: 0.5, v: 0.5, r: 0.05)
         XCTAssertNotNil(z)
-        XCTAssertLessThanOrEqual(z!, 0.8)
+        XCTAssertLessThanOrEqual(z!, 0.8001)          // Float 0.8 reads back as 0.80000001
         XCTAssertNil(DeviceAnalyzer.topDepth([Float](repeating: 0, count: w * h), w, h, u: 0.5, v: 0.5, r: 0.05))
     }
 
