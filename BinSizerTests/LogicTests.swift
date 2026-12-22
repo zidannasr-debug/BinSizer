@@ -257,4 +257,25 @@ final class LogicTests: XCTestCase {
         XCTAssertNil(Classifier.best([], names: names))
         XCTAssertEqual(Classifier.best([0.2, 0.8], names: [])?.0, "1")
     }
+
+    func testFruitCloseUpCut() {
+        // a fruit in the middle of a 3000x4000 photo, radius 5% of the width
+        let cut = FruitCloseUp.cutRect(cx: 0.5, cy: 0.5, r: 0.05, width: 3000, height: 4000)
+        XCTAssertEqual(cut.width, cut.height)
+        XCTAssertEqual(cut.midX, 1500, accuracy: 1)
+        XCTAssertEqual(cut.midY, 2000, accuracy: 1)
+        XCTAssertEqual(cut.width, 375, accuracy: 1)          // 2.5 x radius x width
+        // the fruit centre lands in the middle of the view, and the cut corner on 0,0
+        let c = FruitCloseUp.toView([0.5, 0.5], cut: cut, photo: CGSize(width: 3000, height: 4000), side: 300)
+        XCTAssertEqual(c.x, 150, accuracy: 1)
+        XCTAssertEqual(c.y, 150, accuracy: 1)
+        let o = FruitCloseUp.toView([Double(cut.minX) / 3000, Double(cut.minY) / 4000], cut: cut, photo: CGSize(width: 3000, height: 4000), side: 300)
+        XCTAssertEqual(o.x, 0, accuracy: 0.5)
+        XCTAssertEqual(o.y, 0, accuracy: 0.5)
+        // a fruit at the edge still gets a full square (padded), never an empty one
+        let e = FruitCloseUp.cutRect(cx: 0.01, cy: 0.99, r: 0.05, width: 3000, height: 4000)
+        XCTAssertGreaterThan(e.width, 0)
+        XCTAssertFalse(e.intersection(CGRect(x: 0, y: 0, width: 3000, height: 4000)).isNull)
+        XCTAssertEqual(FruitCloseUp.toView([0.5], cut: cut, photo: CGSize(width: 3000, height: 4000), side: 300), .zero)
+    }
 }
