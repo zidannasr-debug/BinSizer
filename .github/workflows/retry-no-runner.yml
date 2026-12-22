@@ -1,6 +1,6 @@
 # GitHub sometimes has no free Mac: the job waits 15 minutes and is cancelled before it runs a single step
 # ("The job was not acquired by Runner of type hosted"). Then run it again, up to 8 times.
-# A run that really failed (a step ran and broke) is never re-run.
+# A run that really failed (a step ran and broke) is never re-run, nor one cancelled on purpose (a newer push).
 name: Retry when GitHub had no Mac
 on:
   workflow_run:
@@ -10,7 +10,7 @@ permissions:
   actions: write
 jobs:
   retry:
-    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 8
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 8
     runs-on: ubuntu-latest
     steps:
       - name: Re-run only if no job ever started
