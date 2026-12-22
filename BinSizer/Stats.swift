@@ -679,6 +679,7 @@ struct BinDetailView: View {
     @State private var saving = false
     @State private var markMode = false
     @State private var marking: FruitRow? = nil
+    @State private var closeUp: FruitRow? = nil
 
     var body: some View {
         ScrollView {
@@ -751,11 +752,13 @@ struct BinDetailView: View {
                     Card(title: tr("الحبات", "Fruits"), trailing: tr("الرقم زي اللي على الصورة", "Numbers match the photo")) {
                         VStack(spacing: 0) {
                             ForEach(m.fruits) { f in
-                                Button { fixing = f } label: { FruitLine(f: f) }
+                                Button { Haptics.tap(); closeUp = f } label: { FruitLine(f: f) }
                                     .buttonStyle(.plain)
+                                    .accessibilityIdentifier("fruit.row.\(f.n)")
+                                    .accessibilityHint(tr("يفتح صورة الحباية لوحدها", "Opens a photo of this fruit alone"))
                                 if f.n != m.fruits.last?.n { Divider() }
                             }
-                            Text(tr("لو حباية متقيّمة غلط، دوس عليها وصحّحها. التصحيح بيتحفظ ويدخل في تدريب الموديل.", "If a fruit is judged wrong, tap it to fix it. Fixes are saved and used to train the model."))
+                            Text(tr("دوس على أي حباية تشوف صورتها لوحدها. ولو متقيّمة غلط صحّحها من هناك، والتصحيح بيتحفظ ويدخل في تدريب الموديل.", "Tap a fruit to see it on its own. If it is judged wrong, fix it there; fixes are saved and used to train the model."))
                                 .font(.caption2).foregroundStyle(.secondary).padding(.top, 6)
                         }
                     }
@@ -796,6 +799,10 @@ struct BinDetailView: View {
             }
         }
         .motion(DS.quick, value: saving)
+        .sheet(item: $closeUp) { f in
+            FruitCloseUp(cid: id, fruit: f, correct: { fixing = f }, mark: { marking = f })
+                .presentationDetents([.large]).appLanguage()
+        }
         .fullScreenCover(item: $marking) { f in
             DefectDrawView(cid: id, fruit: f) { Task { await load() } }.appLanguage()
         }
@@ -879,7 +886,7 @@ struct FruitLine: View {
                 }
             }
             Spacer()
-            Image(systemName: "pencil").font(.caption).foregroundStyle(.tertiary)
+            Image(systemName: "photo").font(.caption).foregroundStyle(.tertiary)
         }
         .padding(.vertical, 8)
         .contentShape(Rectangle())
