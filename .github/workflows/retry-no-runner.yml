@@ -1,0 +1,32 @@
+# GitHub sometimes has no free Mac: the job waits 15 minutes and is cancelled before it runs a single step
+# ("The job was not acquired by Runner of type hosted"). Then run it again, up to 8 times.
+# A run that really failed (a step ran and broke) is never re-run.
+name: Retry when GitHub had no Mac
+on:
+  workflow_run:
+    workflows: ["Build iPhone app"]
+    types: [completed]
+permissions:
+  actions: write
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 8
+    runs-on: ubuntu-latest
+    steps:
+      - name: Re-run only if no job ever started
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+        run: |
+          jobs=$(gh api "repos/$REPO/actions/runs/$RUN/jobs" --jq '.jobs')
+          bad=$(echo "$jobs" | jq '[.[] | select(.conclusion != "success" and .conclusion != "skipped")] | length')
+          never=$(echo "$jobs" | jq '[.[] | select(.conclusion != "success" and .conclusion != "skipped" and ((.steps // []) | length) == 0)] | length')
+          echo "jobs not successful: $bad, of them never started: $never"
+          if [ "$bad" -gt 0 ] && [ "$bad" = "$never" ]; then
+            sleep 60
+            gh run rerun "$RUN" --repo "$REPO"
+            echo "re-run started"
+          else
+            echo "a step really ran and failed (or nothing failed): not re-running"
+          fi
