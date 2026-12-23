@@ -278,4 +278,25 @@ final class LogicTests: XCTestCase {
         XCTAssertFalse(e.intersection(CGRect(x: 0, y: 0, width: 3000, height: 4000)).isNull)
         XCTAssertEqual(FruitCloseUp.toView([0.5], cut: cut, photo: CGSize(width: 3000, height: 4000), side: 300), .zero)
     }
+
+    func testFruitPagerClampAndEdgeCut() {
+        XCTAssertEqual(FruitCloseUp.clamp(-3, count: 10), 0)
+        XCTAssertEqual(FruitCloseUp.clamp(4, count: 10), 4)
+        XCTAssertEqual(FruitCloseUp.clamp(99, count: 10), 9)
+        XCTAssertEqual(FruitCloseUp.clamp(2, count: 0), 0)
+        // a 300x400 grey photo; a fruit at its very corner is still cut as a full square, padded with black
+        let ctx = CGContext(data: nil, width: 300, height: 400, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(gray: 0.5, alpha: 1); ctx.fill(CGRect(x: 0, y: 0, width: 300, height: 400))
+        let cg = ctx.makeImage()!
+        let json = #"{"n":1,"d":60,"color":"x","blemish":0,"defects":[],"cx":0.0,"cy":0.0,"r":0.1}"#
+        let f = try! JSONDecoder().decode(FruitRow.self, from: Data(json.utf8))
+        let made = FruitCloseUp.cutImage(cg, fruit: f)
+        XCTAssertNotNil(made)
+        XCTAssertEqual(made!.0.size.width, made!.0.size.height)
+        XCTAssertEqual(made!.0.size.width, 75, accuracy: 1)       // 2.5 x 0.1 x 300
+        // a fruit with no position gives no picture instead of a crash
+        let none = try! JSONDecoder().decode(FruitRow.self, from: Data(#"{"n":2,"d":60,"color":"x","blemish":0,"defects":[]}"#.utf8))
+        XCTAssertNil(FruitCloseUp.cutImage(cg, fruit: none))
+    }
 }
