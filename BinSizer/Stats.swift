@@ -131,6 +131,22 @@ enum StatsAPI {
         return try JSONDecoder().decode(T.self, from: data)
     }
 
+    /// POST a JSON body; nil when it worked, otherwise a message to show.
+    static func post(_ path: String, _ body: [String: Any], timeout: TimeInterval = 20) async -> String? {
+        guard let u = url(path) else { return tr("مفيش عنوان للكمبيوتر", "No PC address") }
+        var req = URLRequest(url: u)
+        req.httpMethod = "POST"
+        req.timeoutInterval = timeout
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        guard let (data, resp) = try? await URLSession.shared.data(for: req) else {
+            return tr("مقدرتش أوصل للكمبيوتر", "Couldn't reach the PC")
+        }
+        if (resp as? HTTPURLResponse)?.statusCode == 200 { return nil }
+        let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        return (j?["message"] as? String) ?? tr("حصل خطأ", "Something went wrong")
+    }
+
     /// the photo with nothing drawn on it (the app draws outlines and sizes itself)
     static func photo(_ id: String) -> URL? { url("/api/photo/" + id) }
 
@@ -680,6 +696,8 @@ struct BinDetailView: View {
     @State private var markMode = false
     @State private var marking: FruitRow? = nil
     @State private var closeUp: FruitRow? = nil
+    @State private var newCrop: String? = nil
+    @State private var cropError: String? = nil
 
     var body: some View {
         ScrollView {
@@ -799,8 +817,43 @@ struct BinDetailView: View {
             }
         }
         .motion(DS.quick, value: saving)
+        .toolbar {
+            if let m = meta {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Section(tr("الصندوق ده متسجّل كـ", "This bin is saved as")) {
+                            ForEach(Crops.all, id: \.name) { c in
+                                Button {
+                                    if c.name != (m.crop_key ?? "") { newCrop = c.name }
+                                } label: {
+                                    if c.name == m.crop_key { Label(c.display, systemImage: "checkmark") } else { Text(c.display) }
+                                }
+                            }
+                        }
+                    } label: {
+                        Label(Crops.named(m.crop_key ?? "").display, systemImage: "leaf")
+                    }
+                    .accessibilityIdentifier("bin.crop")
+                    .accessibilityLabel(tr("غيّر المحصول", "Change the crop"))
+                }
+            }
+        }
+        .confirmationDialog(newCrop.map { tr("يتحلل تاني كـ \(Crops.named($0).display)؟", "Analyse again as \(Crops.named($0).display)?") } ?? "",
+                            isPresented: Binding(get: { newCrop != nil }, set: { if !$0 { newCrop = nil } }),
+                            titleVisibility: .visible, presenting: newCrop) { c in
+            Button(tr("أيوه، حلّله تاني", "Yes, analyse again")) { Task { await changeCrop(c) } }
+            Button(tr("إلغاء", "Cancel"), role: .cancel) {}
+        } message: { _ in
+            Text(tr("الصورة هتتحلل تاني بموديلات المحصول ده. التصحيحات اللي على حباتها هتتشال لأن ترقيمها بيتغيّر، والنتيجة القديمة بتتحفظ على الكمبيوتر.",
+                    "The photo is analysed again with this crop's models. Fixes on its fruits are dropped (they get renumbered); the old result is kept on the PC."))
+        }
+        .alert(tr("ماتغيّرش", "Not changed"), isPresented: Binding(get: { cropError != nil }, set: { if !$0 { cropError = nil } })) {
+            Button(tr("تمام", "OK"), role: .cancel) {}
+        } message: { Text(cropError ?? "") }
         .sheet(item: $closeUp) { f in
-            FruitCloseUp(cid: id, fruit: f, correct: { fixing = f }, mark: { marking = f })
+            let list = meta?.fruits ?? [f]
+            FruitCloseUp(cid: id, fruits: list, start: list.firstIndex { $0.n == f.n } ?? 0,
+                         correct: { fixing = $0 }, mark: { marking = $0 })
                 .presentationDetents([.large]).appLanguage()
         }
         .fullScreenCover(item: $marking) { f in
@@ -853,6 +906,19 @@ struct BinDetailView: View {
         } catch {
             await MainActor.run { if meta == nil { failed = true } }
         }
+    }
+}
+
+extension BinDetailView {
+    /// The bin was saved with the wrong crop: the PC analyses it again as `crop`.
+    func changeCrop(_ crop: String) async {
+        await MainActor.run { animate(DS.quick) { saving = true } }
+        let err = await StatsAPI.post("/api/capture/" + id + "/crop", ["crop": crop], timeout: 90)
+        await MainActor.run {
+            animate(DS.quick) { saving = false }
+            if let err { cropError = err; Haptics.error() } else { Haptics.success(); hiddenFruits = [] }
+        }
+        if err == nil { await load() }
     }
 }
 
