@@ -817,39 +817,7 @@ struct BinDetailView: View {
             }
         }
         .motion(DS.quick, value: saving)
-        .toolbar {
-            if let m = meta {
-                ToolbarItem(placement: .primaryAction) {
-                    Menu {
-                        Section(tr("الصندوق ده متسجّل كـ", "This bin is saved as")) {
-                            ForEach(Crops.all, id: \.name) { c in
-                                Button {
-                                    if c.name != (m.crop_key ?? "") { newCrop = c.name }
-                                } label: {
-                                    if c.name == m.crop_key { Label(c.display, systemImage: "checkmark") } else { Text(c.display) }
-                                }
-                            }
-                        }
-                    } label: {
-                        Label(Crops.named(m.crop_key ?? "").display, systemImage: "leaf")
-                    }
-                    .accessibilityIdentifier("bin.crop")
-                    .accessibilityLabel(tr("غيّر المحصول", "Change the crop"))
-                }
-            }
-        }
-        .confirmationDialog(newCrop.map { tr("يتحلل تاني كـ \(Crops.named($0).display)؟", "Analyse again as \(Crops.named($0).display)?") } ?? "",
-                            isPresented: Binding(get: { newCrop != nil }, set: { if !$0 { newCrop = nil } }),
-                            titleVisibility: .visible, presenting: newCrop) { c in
-            Button(tr("أيوه، حلّله تاني", "Yes, analyse again")) { Task { await changeCrop(c) } }
-            Button(tr("إلغاء", "Cancel"), role: .cancel) {}
-        } message: { _ in
-            Text(tr("الصورة هتتحلل تاني بموديلات المحصول ده. التصحيحات اللي على حباتها هتتشال لأن ترقيمها بيتغيّر، والنتيجة القديمة بتتحفظ على الكمبيوتر.",
-                    "The photo is analysed again with this crop's models. Fixes on its fruits are dropped (they get renumbered); the old result is kept on the PC."))
-        }
-        .alert(tr("ماتغيّرش", "Not changed"), isPresented: Binding(get: { cropError != nil }, set: { if !$0 { cropError = nil } })) {
-            Button(tr("تمام", "OK"), role: .cancel) {}
-        } message: { Text(cropError ?? "") }
+        .modifier(cropControls)
         .sheet(item: $closeUp) { f in
             let list = meta?.fruits ?? [f]
             FruitCloseUp(cid: id, fruits: list, start: list.firstIndex { $0.n == f.n } ?? 0,
@@ -909,8 +877,74 @@ struct BinDetailView: View {
     }
 }
 
+/// The crop menu of a bin, its confirmation and its error (kept apart so the bin screen stays simple to compile).
+private struct BinCropControls: ViewModifier {
+    let meta: BinMeta?
+    @Binding var newCrop: String?
+    @Binding var cropError: String?
+    let change: (String) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .toolbar {
+                if let m = meta {
+                    ToolbarItem(placement: .primaryAction) { menu(m) }
+                }
+            }
+            .confirmationDialog(title, isPresented: asking, titleVisibility: .visible, presenting: newCrop) { c in
+                Button(tr("أيوه، حلّله تاني", "Yes, analyse again")) { change(c) }
+                Button(tr("إلغاء", "Cancel"), role: .cancel) {}
+            } message: { _ in
+                Text(tr("الصورة هتتحلل تاني بموديلات المحصول ده. التصحيحات اللي على حباتها هتتشال لأن ترقيمها بيتغيّر، والنتيجة القديمة بتتحفظ على الكمبيوتر.",
+                        "The photo is analysed again with this crop's models. Fixes on its fruits are dropped (they get renumbered); the old result is kept on the PC."))
+            }
+            .alert(tr("ماتغيّرش", "Not changed"), isPresented: failed) {
+                Button(tr("تمام", "OK"), role: .cancel) {}
+            } message: {
+                Text(cropError ?? "")
+            }
+    }
+
+    private var title: String {
+        guard let c = newCrop else { return "" }
+        let name = Crops.named(c).display
+        return tr("يتحلل تاني كـ \(name)؟", "Analyse again as \(name)?")
+    }
+
+    private var asking: Binding<Bool> {
+        Binding(get: { newCrop != nil }, set: { if !$0 { newCrop = nil } })
+    }
+
+    private var failed: Binding<Bool> {
+        Binding(get: { cropError != nil }, set: { if !$0 { cropError = nil } })
+    }
+
+    private func menu(_ m: BinMeta) -> some View {
+        let current = m.crop_key ?? ""
+        return Menu {
+            Section(tr("الصندوق ده متسجّل كـ", "This bin is saved as")) {
+                ForEach(Crops.all, id: \.name) { c in
+                    Button {
+                        if c.name != current { newCrop = c.name }
+                    } label: {
+                        if c.name == current { Label(c.display, systemImage: "checkmark") } else { Text(c.display) }
+                    }
+                }
+            }
+        } label: {
+            Label(Crops.named(current).display, systemImage: "leaf")
+        }
+        .accessibilityIdentifier("bin.crop")
+        .accessibilityLabel(tr("غيّر المحصول", "Change the crop"))
+    }
+}
+
 extension BinDetailView {
     /// The bin was saved with the wrong crop: the PC analyses it again as `crop`.
+    var cropControls: some ViewModifier {
+        BinCropControls(meta: meta, newCrop: $newCrop, cropError: $cropError) { c in Task { await changeCrop(c) } }
+    }
+
     func changeCrop(_ crop: String) async {
         await MainActor.run { animate(DS.quick) { saving = true } }
         let err = await StatsAPI.post("/api/capture/" + id + "/crop", ["crop": crop], timeout: 90)

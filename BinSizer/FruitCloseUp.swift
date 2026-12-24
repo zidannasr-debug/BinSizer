@@ -73,8 +73,7 @@ struct FruitCloseUp: View {
                 }
             }
             .background(DS.canvas)
-            .navigationTitle(fruits.isEmpty ? "" : tr("الحباية \(fruits[Self.clamp(sel, count: fruits.count)].n) من \(fruits.count)",
-                                                       "Fruit \(fruits[Self.clamp(sel, count: fruits.count)].n) of \(fruits.count)"))
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -92,6 +91,13 @@ struct FruitCloseUp: View {
             .onChange(of: sel) { _, _ in Haptics.select() }
             .task { await load() }
         }
+    }
+
+    private var title: String {
+        guard !fruits.isEmpty else { return "" }
+        let n = fruits[Self.clamp(sel, count: fruits.count)].n
+        let all = fruits.count
+        return tr("الحباية \(n) من \(all)", "Fruit \(n) of \(all)")
     }
 
     private func step(_ k: Int) {
